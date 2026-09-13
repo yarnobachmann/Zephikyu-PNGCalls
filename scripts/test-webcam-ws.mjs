@@ -40,6 +40,7 @@ let viewer;
 let stateViewer;
 let companion;
 let activity;
+let activityHeartbeat;
 let guestPresence;
 try {
   await waitForServer;
@@ -162,6 +163,9 @@ try {
   assert.equal(activityCredentials.access_token, "test-activity-access-token");
   assert.equal(activityCredentials.rooms.some((entry) => entry.id === room.sessionId), true);
   activity = await openSocket(`${socketUrl}/ws/activity/${room.sessionId}/${activityCredentials.bridge_token}`);
+  activityHeartbeat = setInterval(() => {
+    if (activity?.readyState === WebSocket.OPEN) activity.send(JSON.stringify({ type: "heartbeat" }));
+  }, 5_000);
   const activityAck = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("Activity snapshot was not acknowledged")), 5_000);
     activity.once("message", (message) => { clearTimeout(timeout); resolve(JSON.parse(String(message))); });
@@ -425,6 +429,7 @@ try {
   viewer?.terminate();
   stateViewer?.terminate();
   companion?.terminate();
+  clearInterval(activityHeartbeat);
   activity?.terminate();
   guestPresence?.terminate();
   server.kill("SIGTERM");
