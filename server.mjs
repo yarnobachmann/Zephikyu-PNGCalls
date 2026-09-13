@@ -239,6 +239,7 @@ function publicRoom(room) {
       nameSize: boundedNumber(player.nameSize, 0.5, 3, 1), nameOffsetX: boundedNumber(player.nameOffsetX, -100, 100, 0), nameOffsetY: boundedNumber(player.nameOffsetY, -100, 100, 0),
       nameBackground: nameBackground(player.nameBackground), nameBackgroundColor: color(player.nameBackgroundColor, "#090305"),
       nameVisible: player.nameVisible !== false,
+      overlayVisible: player.overlayVisible !== false,
       positionX: player.positionX, positionY: player.positionY,
       displaySize: boundedNumber(player.displaySize, 0.4, 2.5, 1), displayLayer: Math.round(boundedNumber(player.displayLayer, 0, 1000, 0)),
       idleTransparent: player.idleTransparent !== false,
@@ -599,7 +600,7 @@ app.post("/api/sessions/:sessionId/layouts", requireHost, requireCsrf, async (re
       id: player.id, name: player.name,
       positionX: player.positionX, positionY: player.positionY, displaySize: player.displaySize, displayLayer: player.displayLayer,
       nameSize: player.nameSize, nameOffsetX: player.nameOffsetX, nameOffsetY: player.nameOffsetY, nameVisible: player.nameVisible,
-      idleTransparent: player.idleTransparent,
+      idleTransparent: player.idleTransparent, overlayVisible: player.overlayVisible,
     })),
   });
   const preset = await prisma.layoutPreset.upsert({
@@ -645,6 +646,7 @@ app.post("/api/sessions/:sessionId/layouts/:layoutId/load", requireHost, require
       displaySize: boundedNumber(value.displaySize, 0.4, 2.5, 1), displayLayer: Math.round(boundedNumber(value.displayLayer, 0, 1000, 0)),
       nameSize: boundedNumber(value.nameSize, 0.5, 3, 1), nameOffsetX: boundedNumber(value.nameOffsetX, -100, 100, 0), nameOffsetY: boundedNumber(value.nameOffsetY, -100, 100, 0),
       nameVisible: value.nameVisible !== false, idleTransparent: value.idleTransparent !== false,
+      overlayVisible: value.overlayVisible === undefined ? current.overlayVisible : value.overlayVisible !== false,
     },
   }));
   const layout = ["row", "stack", "arc"].includes(saved.layout) ? saved.layout : room.layout;
@@ -729,7 +731,7 @@ app.put("/api/sessions/:sessionId/players/:playerId", requireHost, requireCsrf, 
     id, roomId: room.id, name: cleanText(req.body?.name, id, 60), accent: color(req.body?.accent, "#d0193c"),
     pinned: req.body?.pinned === undefined ? true : Boolean(req.body.pinned), mediaMode: "png", speakingAnimation: speakingAnimation(req.body?.speakingAnimation), nameFont: nameFont(req.body?.nameFont),
     nameSize: boundedNumber(req.body?.nameSize, 0.5, 3, 1), nameOffsetX: boundedNumber(req.body?.nameOffsetX, -100, 100, 0), nameOffsetY: boundedNumber(req.body?.nameOffsetY, -100, 100, 0),
-    nameBackground: nameBackground(req.body?.nameBackground), nameBackgroundColor: color(req.body?.nameBackgroundColor, "#090305"), nameVisible: req.body?.nameVisible !== false, presence: { create: { source: "manual" } },
+    nameBackground: nameBackground(req.body?.nameBackground), nameBackgroundColor: color(req.body?.nameBackgroundColor, "#090305"), nameVisible: req.body?.nameVisible !== false, overlayVisible: req.body?.overlayVisible !== false, presence: { create: { source: "manual" } },
   }, update: {
     name: cleanText(req.body?.name, current?.name || id, 60), accent: color(req.body?.accent, current?.accent || "#d0193c"),
     pinned: req.body?.pinned === undefined ? current?.pinned ?? true : Boolean(req.body.pinned), speakingAnimation: req.body?.speakingAnimation === undefined ? speakingAnimation(current?.speakingAnimation) : speakingAnimation(req.body.speakingAnimation), nameFont: req.body?.nameFont === undefined ? nameFont(current?.nameFont) : nameFont(req.body.nameFont),
@@ -737,6 +739,7 @@ app.put("/api/sessions/:sessionId/players/:playerId", requireHost, requireCsrf, 
     nameBackground: req.body?.nameBackground === undefined ? nameBackground(current?.nameBackground) : nameBackground(req.body.nameBackground),
     nameBackgroundColor: req.body?.nameBackgroundColor === undefined ? color(current?.nameBackgroundColor, "#090305") : color(req.body.nameBackgroundColor, current?.nameBackgroundColor || "#090305"),
     nameVisible: req.body?.nameVisible === undefined ? current?.nameVisible ?? true : Boolean(req.body.nameVisible),
+    overlayVisible: req.body?.overlayVisible === undefined ? current?.overlayVisible ?? true : Boolean(req.body.overlayVisible),
     nameOffsetX: req.body?.nameOffsetX === undefined ? current?.nameOffsetX ?? 0 : boundedNumber(req.body.nameOffsetX, -100, 100, 0),
     nameOffsetY: req.body?.nameOffsetY === undefined ? current?.nameOffsetY ?? 0 : boundedNumber(req.body.nameOffsetY, -100, 100, 0),
     useDiscordAvatar: req.body?.useDiscordAvatar === undefined ? current?.useDiscordAvatar ?? true : Boolean(req.body.useDiscordAvatar),

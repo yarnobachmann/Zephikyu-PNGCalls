@@ -1,0 +1,1 @@
+ALTER TABLE "Player" ADD COLUMN "overlayVisible" BOOLEAN NOT NULL DEFAULT true;

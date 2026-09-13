@@ -321,7 +321,7 @@ function toast(message) {
 }
 
 const tutorialImage = "/assets/tutorial-zeph.gif";
-const tutorialRevision = "12";
+const tutorialRevision = "13";
 const tutorialOnboardingKey = "pngcalls.tutorialOnboardingComplete";
 function tutorialSteps() {
   if (isJoin && document.querySelector("#join-form")) return [
@@ -355,7 +355,7 @@ function tutorialSteps() {
     ["#copy-overlay", "Copy this private link into an OBS Browser Source. Speaking changes use the same direct live connection as this preview."],
     ["#edit-placement", "Open Arrange players to drag and resize avatars and names. Use the 1920 x 1080 editor for the exact OBS canvas, and select a PNGTuber for idle appearance, name visibility, and snapping controls."],
     ["#layout-preset-name", "Save a named layout for this group. PNGCalls records the included player names and restores returning players by their stable identity, with their name as a fallback."],
-    ["[data-view='players']", "The player room shows everyone who joined. Edit a player to change images, font, name background, accent, and profile-picture fallback."],
+    ["[data-view='players']", "The player room shows everyone who joined. Use Shown or Hidden to control whether each person appears in the live preview and OBS without removing their saved setup. Edit changes their images, font, name background, accent, and profile-picture fallback."],
     ["[data-view='settings']", "Settings control the room and Discord Activity. The connector reconnects automatically, but works best when you keep its Discord Activity tab open."],
   ];
 }
@@ -543,7 +543,12 @@ function stopDashboardLive() {
 }
 
 function playerSignature(players = []) {
-  return players.map((player) => [player.id, player.mediaMode, player.idleImage || "", player.talkingImage || "", player.discordAvatar || "", player.useDiscordAvatar !== false, player.nameBackground || "solid", player.idleTransparent !== false].join(":")).join("|");
+  return players.map((player) => [player.id, player.mediaMode, player.idleImage || "", player.talkingImage || "", player.discordAvatar || "", player.useDiscordAvatar !== false, player.nameBackground || "solid", player.idleTransparent !== false, player.overlayVisible !== false].join(":")).join("|");
+}
+
+function playerVisibilityButton(player) {
+  const shown = player.overlayVisible !== false;
+  return `<button class="btn compact visibility-toggle ${shown ? "shown" : "hidden-player"}" type="button" data-player-visibility="${escapeHtml(player.id)}" aria-pressed="${shown}" title="${shown ? "Hide from the live preview and OBS" : "Show in the live preview and OBS"}">${shown ? "Shown" : "Hidden"}</button>`;
 }
 
 function hasCustomPlacement(players = []) {
@@ -633,8 +638,9 @@ function syncDashboardLive(data) {
     } : null;
     Object.assign(current, incoming, draftPlacement || {});
   });
-  const customArrangement = hasCustomPlacement(session.players);
-  const displayPlayers = automaticLayoutPlayers(session.players, session.layout);
+  const visiblePlayers = session.players.filter((player) => player.overlayVisible !== false);
+  const customArrangement = hasCustomPlacement(visiblePlayers);
+  const displayPlayers = automaticLayoutPlayers(visiblePlayers, session.layout);
   if (preview) preview.className = `preview ${session.background} ${session.layout} ${customArrangement ? "custom-layout" : "automatic-layout"} ${placementEditing ? "placement-editing" : ""}`;
   displayPlayers.forEach((player) => {
     const avatar = preview?.querySelector(`.avatar[data-player-id="${CSS.escape(player.id)}"]`);
@@ -749,8 +755,9 @@ function bindPlacementEditor() {
       return;
     }
     const previewRect = preview.getBoundingClientRect();
-    const automaticPlayers = automaticLayoutPlayers(session.players, session.layout);
-    session.players.forEach((player, index) => {
+    const editablePlayers = session.players.filter((player) => player.overlayVisible !== false);
+    const automaticPlayers = automaticLayoutPlayers(editablePlayers, session.layout);
+    editablePlayers.forEach((player, index) => {
       if (player.positionX !== null && player.positionX !== undefined && player.positionY !== null && player.positionY !== undefined) return;
       const avatar = preview.querySelector(`.avatar[data-player-id="${CSS.escape(player.id)}"]`);
       const rect = avatar?.getBoundingClientRect();
@@ -763,9 +770,9 @@ function bindPlacementEditor() {
       player.nameOffsetY = player.nameOffsetY || 0;
       player.displayLayer = index;
     });
-    selectedPlacementId = session.players[0]?.id || null;
+    selectedPlacementId = editablePlayers[0]?.id || null;
     placementEditing = true;
-    const players = [...session.players];
+    const players = [...editablePlayers];
     renderDashboard();
     try { await savePlacements(players); }
     catch (error) { toast(error.message); }
@@ -801,7 +808,12 @@ function bindPlacementEditor() {
   const snapGuideX = document.querySelector("#snap-guide-x");
   const snapGuideY = document.querySelector("#snap-guide-y");
   const selectedName = document.querySelector("#selected-placement-name");
-  const selectedPlayer = () => session.players.find((entry) => entry.id === selectedPlacementId) || session.players[0];
+  const visibilityRow = document.createElement("div");
+  visibilityRow.className = "placement-name-position";
+  visibilityRow.innerHTML = `<label for="player-visibility">Player visibility</label><select id="player-visibility" class="input"><option value="shown">Shown in preview and OBS</option><option value="hidden">Hidden from preview and OBS</option></select>`;
+  selectedName?.after(visibilityRow);
+  const playerVisibilityInput = visibilityRow.querySelector("#player-visibility");
+  const selectedPlayer = () => session.players.find((entry) => entry.id === selectedPlacementId && entry.overlayVisible !== false) || session.players.find((entry) => entry.overlayVisible !== false);
   const syncSizeControls = () => {
     const player = selectedPlayer();
     if (!player || !sizeInput || !sizeOutput || !nameSizeInput || !nameSizeOutput || !selectedName) return;
@@ -811,10 +823,24 @@ function bindPlacementEditor() {
     nameSizeInput.value = String(clamp(player.nameSize || 1, 0.5, 3));
     nameSizeOutput.textContent = `${Math.round(Number(nameSizeInput.value) * 100)}%`;
     selectedName.textContent = `Arrange ${player.name}`;
+    playerVisibilityInput.value = player.overlayVisible === false ? "hidden" : "shown";
     if (idleAppearanceInput) idleAppearanceInput.value = player.idleTransparent === false ? "solid" : "faded";
     if (namePositionInput) namePositionInput.value = player.nameVisible === false ? "hidden" : "current";
     if (idleAppearanceRow) idleAppearanceRow.hidden = player.mediaMode === "webcam";
     preview.querySelectorAll(".avatar").forEach((entry) => entry.classList.toggle("placement-selected", entry.dataset.playerId === player.id));
+  };
+  playerVisibilityInput.onchange = async () => {
+    const player = selectedPlayer();
+    if (!player) return;
+    const overlayVisible = playerVisibilityInput.value === "shown";
+    playerVisibilityInput.disabled = true;
+    try {
+      const updated = await api(`/api/sessions/${session.id}/players/${encodeURIComponent(player.id)}`, { method: "PUT", body: JSON.stringify({ overlayVisible }) });
+      player.overlayVisible = updated.overlayVisible !== false;
+      if (!player.overlayVisible) selectedPlacementId = session.players.find((entry) => entry.overlayVisible !== false)?.id || null;
+      renderDashboard();
+      toast(`${player.name} is now ${player.overlayVisible ? "shown" : "hidden"} in preview and OBS`);
+    } catch (error) { playerVisibilityInput.disabled = false; toast(error.message); }
   };
   const setSelectedSize = (size, save = false) => {
     const player = selectedPlayer();
@@ -994,8 +1020,9 @@ function renderDashboard() {
   const overlayUrl = `${origin}/overlay/${session.id}/${session.overlayToken}`;
   const joinUrl = `${origin}/join/${session.id}/${session.joinToken}`;
   const players = session.players || [];
-  const customArrangement = hasCustomPlacement(players);
-  const displayPlayers = automaticLayoutPlayers(players, session.layout);
+  const visiblePlayers = players.filter((player) => player.overlayVisible !== false);
+  const customArrangement = hasCustomPlacement(visiblePlayers);
+  const displayPlayers = automaticLayoutPlayers(visiblePlayers, session.layout);
   app.innerHTML = `<div class="shell">
     <aside class="rail">
       ${brandMarkup()}
@@ -1013,16 +1040,16 @@ function renderDashboard() {
           <div class="card-head"><div><h2>Live preview</h2><p class="subtle">This now follows the same live feed as OBS.</p></div><span id="live-count-badge" class="badge ${session.onlineCount ? "live" : ""}">${session.onlineCount ? `${session.onlineCount} ONLINE` : "PREVIEW"}</span></div>
           <div class="placement-toolbar"><button id="edit-placement" class="btn ${placementEditing ? "primary" : "ghost"}" type="button">${placementEditing ? "Done arranging" : "Arrange players"}</button>${placementEditing ? `<button id="expand-placement" class="btn ghost" type="button">Open 1920 × 1080 editor</button>` : ""}<button id="reset-placement" class="btn ghost" type="button" ${customArrangement ? "" : "hidden"}>Reset arrangement</button><span>${placementEditing ? "Drag players to move them. Select one and use the size controls." : "Positions are shared with the OBS browser source."}</span></div>
           <div class="layout-presets"><div class="field"><label for="layout-preset-name">Save this setup</label><input id="layout-preset-name" class="input" maxlength="60" placeholder="For example: Friday stream" /></div><button id="save-layout-preset" class="btn ghost" type="button" ${players.length ? "" : "disabled"}>Save layout</button><div class="field"><label for="layout-preset-select">Load a setup</label><select id="layout-preset-select" class="input"><option value="">Choose a saved layout</option>${savedLayouts.map((preset) => `<option value="${preset.id}">${escapeHtml(preset.name)}${preset.playerNames?.length ? ` (${escapeHtml(preset.playerNames.join(", "))})` : ""}</option>`).join("")}</select></div><button id="load-layout-preset" class="btn primary" type="button" ${savedLayouts.length ? "" : "disabled"}>Load</button><button id="delete-layout-preset" class="btn ghost danger" type="button" ${savedLayouts.length ? "" : "disabled"}>Delete</button></div>
-          ${placementEditing && players.length ? `<div class="placement-controls"><strong id="selected-placement-name">Arrange player</strong><div class="placement-control-row"><span>Avatar size</span><button id="placement-smaller" class="btn compact" type="button" aria-label="Make selected player smaller">Smaller</button><input id="placement-size" type="range" min="0.4" max="2.5" step="0.05" value="1" aria-label="Selected player size" /><output id="placement-size-output">100%</output><button id="placement-larger" class="btn compact" type="button" aria-label="Make selected player larger">Larger</button></div><div class="placement-control-row"><span>Name size</span><button id="name-smaller" class="btn compact" type="button" aria-label="Make selected name smaller">Smaller</button><input id="name-size" type="range" min="0.5" max="3" step="0.05" value="1" aria-label="Selected name size" /><output id="name-size-output">100%</output><button id="name-larger" class="btn compact" type="button" aria-label="Make selected name larger">Larger</button></div><div class="placement-name-position"><label for="name-position">Name position</label><select id="name-position" class="input">${namePositionOptions()}</select></div><div id="idle-appearance-row" class="placement-name-position"><label for="idle-appearance">Idle appearance</label><select id="idle-appearance" class="input"><option value="faded">Transparent while idle</option><option value="solid">Fully visible while idle</option></select></div><label class="placement-snap"><input id="placement-snap" type="checkbox" ${placementSnapEnabled ? "checked" : ""} /><span>Snap to other players and the canvas center</span></label><p>Select a PNGTuber to edit its idle appearance. Choose a name position, then drag the label for fine adjustment.</p></div>` : ""}
-          <div id="live-preview" class="preview ${escapeHtml(session.background)} ${escapeHtml(session.layout)} ${customArrangement ? "custom-layout" : "automatic-layout"} ${placementEditing ? "placement-editing" : ""}">${placementEditing ? `<div id="snap-guide-x" class="snap-guide vertical" hidden></div><div id="snap-guide-y" class="snap-guide horizontal" hidden></div>` : ""}${players.length ? displayPlayers.map(avatarMarkup).join("") : `<div class="empty">Share the player link to fill this room.</div>`}</div>
+          ${placementEditing && visiblePlayers.length ? `<div class="placement-controls"><strong id="selected-placement-name">Arrange player</strong><div class="placement-control-row"><span>Avatar size</span><button id="placement-smaller" class="btn compact" type="button" aria-label="Make selected player smaller">Smaller</button><input id="placement-size" type="range" min="0.4" max="2.5" step="0.05" value="1" aria-label="Selected player size" /><output id="placement-size-output">100%</output><button id="placement-larger" class="btn compact" type="button" aria-label="Make selected player larger">Larger</button></div><div class="placement-control-row"><span>Name size</span><button id="name-smaller" class="btn compact" type="button" aria-label="Make selected name smaller">Smaller</button><input id="name-size" type="range" min="0.5" max="3" step="0.05" value="1" aria-label="Selected name size" /><output id="name-size-output">100%</output><button id="name-larger" class="btn compact" type="button" aria-label="Make selected name larger">Larger</button></div><div class="placement-name-position"><label for="name-position">Name position</label><select id="name-position" class="input">${namePositionOptions()}</select></div><div id="idle-appearance-row" class="placement-name-position"><label for="idle-appearance">Idle appearance</label><select id="idle-appearance" class="input"><option value="faded">Transparent while idle</option><option value="solid">Fully visible while idle</option></select></div><label class="placement-snap"><input id="placement-snap" type="checkbox" ${placementSnapEnabled ? "checked" : ""} /><span>Snap to other players and the canvas center</span></label><p>Select a PNGTuber to edit its idle appearance. Choose a name position, then drag the label for fine adjustment.</p></div>` : ""}
+          <div id="live-preview" class="preview ${escapeHtml(session.background)} ${escapeHtml(session.layout)} ${customArrangement ? "custom-layout" : "automatic-layout"} ${placementEditing ? "placement-editing" : ""}">${placementEditing ? `<div id="snap-guide-x" class="snap-guide vertical" hidden></div><div id="snap-guide-y" class="snap-guide horizontal" hidden></div>` : ""}${visiblePlayers.length ? displayPlayers.map(avatarMarkup).join("") : `<div class="empty">${players.length ? "All connected players are hidden. Use the Players list to show someone." : "Share the player link to fill this room."}</div>`}</div>
           <div class="game-strip"><span>Works with</span><strong>R.E.P.O.</strong><strong>PEAK</strong><strong>Meccha Chameleon</strong><strong>Any game</strong></div>
         </section>
         <div class="stack">
           <section class="card">
-            <div class="card-head"><div><h2>Players</h2><p class="subtle">A player appears while their join page is open.</p></div><span class="badge">${players.length} ${players.length === 1 ? "PLAYER" : "PLAYERS"}</span></div>
-            <div class="player-list">${players.length ? players.map((player) => `<div class="player-row">
+            <div class="card-head"><div><h2>Players</h2><p class="subtle">Choose whether each connected player appears in the overlay.</p></div><span class="badge">${visiblePlayers.length} SHOWN</span></div>
+            <div class="player-list">${players.length ? players.map((player) => `<div class="player-row ${player.overlayVisible === false ? "player-row-hidden" : ""}">
               <div class="player-meta"><div class="player-name">${escapeHtml(player.name)}</div><div class="player-id">${player.mediaMode === "webcam" ? "Webcam and microphone" : player.source === "browser" ? "PNG and microphone" : player.source === "discord" ? "Discord call" : "Manual PNG"}</div></div>
-              <div class="row-actions"><button class="icon-btn mic ${player.speaking ? "talking" : ""}" data-id="${escapeHtml(player.id)}" title="Test talking">◉</button><button class="icon-btn edit" data-id="${escapeHtml(player.id)}" title="Edit player">✎</button></div>
+              <div class="row-actions">${playerVisibilityButton(player)}<button class="icon-btn mic ${player.speaking ? "talking" : ""}" data-id="${escapeHtml(player.id)}" title="Test talking">◉</button><button class="icon-btn edit" data-id="${escapeHtml(player.id)}" title="Edit player">✎</button></div>
             </div>`).join("") : `<div class="empty">No players yet</div>`}</div>
           </section>
           <section class="card">
@@ -1045,7 +1072,7 @@ function renderDashboard() {
         <div class="section-heading"><div><div class="eyebrow">Open invitation</div><h2>Player room</h2></div><button id="copy-join-room" class="btn primary">Copy invite link</button></div>
         <div class="room-callout"><div><span class="room-number">${session.onlineCount}</span><span>online now</span></div><p>Guests do not create accounts. They open your private link, choose PNG or webcam mode, and grant the required browser permissions.</p><button class="btn danger" type="button" data-reset-player-link>Reset player link for a new stream</button></div>
         <section class="card"><div class="card-head"><div><h2>Invitation link</h2><p class="subtle">Anyone with this link can join this overlay.</p></div></div><div class="copy-field"><input class="input mono" value="${escapeHtml(joinUrl)}" readonly /><button id="copy-join-room-2" class="btn">Copy</button></div></section>
-        <section class="card room-list"><div class="card-head"><div><h2>Room roster</h2><p class="subtle">Connected guests appear automatically.</p></div><span class="badge">${players.length} TOTAL</span></div><div class="player-list">${players.length ? players.map((player) => `<div class="player-row"><div class="player-meta"><div class="player-name">${escapeHtml(player.name)}</div><div class="player-id">${player.source === "browser" ? "Guest browser" : player.source === "discord" ? "Discord call" : "Added by host"}</div></div><div class="row-actions"><button class="icon-btn edit" data-id="${escapeHtml(player.id)}" title="Edit player">✎</button></div></div>`).join("") : `<div class="empty">No players have joined yet.</div>`}</div></section>
+        <section class="card room-list"><div class="card-head"><div><h2>Room roster</h2><p class="subtle">Hidden players remain here so you can show them again.</p></div><span class="badge">${visiblePlayers.length} SHOWN / ${players.length} TOTAL</span></div><div class="player-list">${players.length ? players.map((player) => `<div class="player-row ${player.overlayVisible === false ? "player-row-hidden" : ""}"><div class="player-meta"><div class="player-name">${escapeHtml(player.name)}</div><div class="player-id">${player.source === "browser" ? "Guest browser" : player.source === "discord" ? "Discord call" : "Added by host"}</div></div><div class="row-actions">${playerVisibilityButton(player)}<button class="icon-btn edit" data-id="${escapeHtml(player.id)}" title="Edit player">✎</button></div></div>`).join("") : `<div class="empty">No players have joined yet.</div>`}</div></section>
       </section>
       <section class="view-panel ${activeView === "settings" ? "active" : ""}" data-panel="settings">
         <div class="section-heading"><div><div class="eyebrow">Host controls</div><h2>Settings</h2></div></div>
@@ -1140,6 +1167,20 @@ function renderDashboard() {
   });
   document.querySelector("#add-player").onclick = () => showPlayerModal();
   document.querySelectorAll(".edit").forEach((button) => button.onclick = () => showPlayerModal(players.find((player) => player.id === button.dataset.id)));
+  document.querySelectorAll("[data-player-visibility]").forEach((button) => {
+    button.onclick = async () => {
+      const player = players.find((entry) => entry.id === button.dataset.playerVisibility);
+      if (!player) return;
+      button.disabled = true;
+      try {
+        const updated = await api(`/api/sessions/${session.id}/players/${encodeURIComponent(player.id)}`, { method: "PUT", body: JSON.stringify({ overlayVisible: player.overlayVisible === false }) });
+        player.overlayVisible = updated.overlayVisible !== false;
+        if (selectedPlacementId === player.id && !player.overlayVisible) selectedPlacementId = visiblePlayers.find((entry) => entry.id !== player.id)?.id || null;
+        renderDashboard();
+        toast(`${player.name} is now ${player.overlayVisible ? "shown" : "hidden"} in preview and OBS`);
+      } catch (error) { button.disabled = false; toast(error.message); }
+    };
+  });
   document.querySelectorAll(".mic").forEach((button) => {
     const setSpeaking = async (speaking) => api(`/api/sessions/${session.id}/manual/${encodeURIComponent(button.dataset.id)}`, { method: "POST", body: JSON.stringify({ speaking }) });
     button.onpointerdown = () => setSpeaking(true);
@@ -1222,6 +1263,7 @@ function showPlayerModal(player = null) {
     <h2>${player ? "Edit player" : "Add player"}</h2>
     <div class="field"><label>Stable player ID</label><input name="id" class="input mono" required value="${escapeHtml(player?.id || "")}" ${player ? "readonly" : ""} placeholder="player-name" /></div>
     <div class="field"><label>Display name</label><input name="name" class="input" required value="${escapeHtml(player?.name || "")}" placeholder="Player name" /></div>
+    <label class="check-row"><input name="overlayVisible" type="checkbox" ${player?.overlayVisible !== false ? "checked" : ""} /><span>Show this player in the live preview and OBS</span></label>
     <div class="field"><label>Name font</label><select name="nameFont" class="input font-choice font-${normalizeNameFont(player?.nameFont)}">${nameFontOptions(normalizeNameFont(player?.nameFont))}</select></div>
     <div class="field"><label>Name position</label><select name="namePosition" class="input">${namePositionOptions(player?.nameVisible === false ? "hidden" : "current")}</select><span class="hint">Choose a preset or hide the name, then fine tune it by dragging the name in Arrange players.</span></div>
     <div class="two-col"><div class="field"><label>Name background</label><select name="nameBackground" class="input"><option value="solid" ${player?.nameBackground !== "none" ? "selected" : ""}>Background color</option><option value="none" ${player?.nameBackground === "none" ? "selected" : ""}>No background</option></select></div><div class="field"><label>Background color</label><input name="nameBackgroundColor" class="input" type="color" value="${escapeHtml(player?.nameBackgroundColor || "#090305")}" /></div></div>
@@ -1244,7 +1286,7 @@ function showPlayerModal(player = null) {
     const form = new FormData(event.currentTarget);
     const id = form.get("id");
     const positionPreset = namePositionPresets[form.get("namePosition")];
-    await api(`/api/sessions/${session.id}/players/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ name: form.get("name"), nameFont: form.get("nameFont"), nameBackground: form.get("nameBackground"), nameBackgroundColor: form.get("nameBackgroundColor"), nameVisible: form.get("namePosition") !== "hidden", ...(positionPreset ? { nameOffsetX: positionPreset.x, nameOffsetY: positionPreset.y } : {}), accent: form.get("accent"), pinned: true, speakingAnimation: form.get("animateSpeaking") ? form.get("speakingAnimation") : "none", ...(player?.source === "discord" ? { useDiscordAvatar: Boolean(form.get("useDiscordAvatar")) } : {}) }) });
+    await api(`/api/sessions/${session.id}/players/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ name: form.get("name"), overlayVisible: Boolean(form.get("overlayVisible")), nameFont: form.get("nameFont"), nameBackground: form.get("nameBackground"), nameBackgroundColor: form.get("nameBackgroundColor"), nameVisible: form.get("namePosition") !== "hidden", ...(positionPreset ? { nameOffsetX: positionPreset.x, nameOffsetY: positionPreset.y } : {}), accent: form.get("accent"), pinned: true, speakingAnimation: form.get("animateSpeaking") ? form.get("speakingAnimation") : "none", ...(player?.source === "discord" ? { useDiscordAvatar: Boolean(form.get("useDiscordAvatar")) } : {}) }) });
     if (form.get("idle")?.size || form.get("talking")?.size) {
       const images = new FormData();
       if (form.get("idle")?.size) images.append("idle", form.get("idle"));
@@ -1874,8 +1916,9 @@ async function runOverlay() {
   const render = (data) => {
     document.documentElement.style.background = "transparent";
     const nextStructure = playerSignature(data.players);
-    const customArrangement = hasCustomPlacement(data.players);
-    const displayPlayers = automaticLayoutPlayers(data.players, data.layout);
+    const visiblePlayers = data.players.filter((player) => player.overlayVisible !== false);
+    const customArrangement = hasCustomPlacement(visiblePlayers);
+    const displayPlayers = automaticLayoutPlayers(visiblePlayers, data.layout);
     let stage = app.querySelector(".overlay-stage");
     if (!stage || nextStructure !== playerStructure) {
       app.querySelectorAll("img[data-webcam-src]").forEach((image) => { image.webcamSocket?.close(); if (image.dataset.webcamBlob) URL.revokeObjectURL(image.dataset.webcamBlob); });

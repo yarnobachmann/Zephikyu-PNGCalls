@@ -239,6 +239,23 @@ try {
   assert.equal(guestStyledOverlayPlayer.nameOffsetX, 7);
   assert.equal(guestStyledOverlayPlayer.nameOffsetY, -24);
 
+  const hidePlayerResponse = await fetch(`${baseUrl}/api/sessions/${room.sessionId}/players/${participant.playerId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: hostCookies, "X-CSRF-Token": setup.csrfToken },
+    body: JSON.stringify({ overlayVisible: false }),
+  });
+  assert.equal(hidePlayerResponse.status, 200);
+  assert.equal((await hidePlayerResponse.json()).overlayVisible, false);
+  const hiddenOverlay = await fetch(`${baseUrl}/api/overlay/${room.sessionId}/${room.overlayToken}`).then((response) => response.json());
+  assert.equal(hiddenOverlay.players.find((player) => player.id === participant.playerId).overlayVisible, false);
+  const showPlayerResponse = await fetch(`${baseUrl}/api/sessions/${room.sessionId}/players/${participant.playerId}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", Cookie: hostCookies, "X-CSRF-Token": setup.csrfToken },
+    body: JSON.stringify({ overlayVisible: true }),
+  });
+  assert.equal(showPlayerResponse.status, 200);
+  assert.equal((await showPlayerResponse.json()).overlayVisible, true);
+
   const guestPlacementUpdate = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error("Guest preview socket missed the host arrangement update")), 5_000);
     const onMessage = (message) => {

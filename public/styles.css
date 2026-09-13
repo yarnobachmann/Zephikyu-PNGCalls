@@ -134,6 +134,10 @@ h1 { margin: 5px 0 0; font-family: "Arial Black", "Trebuchet MS", sans-serif; fo
 .player-list { display: grid; gap: 10px; }
 .player-row { border: 2px solid #090708; border-radius: 16px 11px 16px 11px; padding: 13px; display: grid; grid-template-columns: minmax(0,1fr) auto; gap: 10px; align-items: center; background: #1c1518; transition: transform .16s ease, background .16s ease; }
 .player-row:hover { transform: translateX(3px); background: #25181d; }
+.player-row-hidden { opacity: .58; }
+.visibility-toggle { min-width: 66px; }
+.visibility-toggle.shown { border-color: #3f8f65; color: #8fe2b1; }
+.visibility-toggle.hidden-player { border-color: #6b4650; color: var(--muted); }
 .player-row:nth-child(even) { border-radius: 11px 16px 11px 16px; }
 .player-meta { min-width: 0; }
 .player-name { font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
