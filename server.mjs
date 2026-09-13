@@ -879,6 +879,15 @@ app.get("/api/events/:sessionId/:overlayToken", async (req, res) => {
   req.on("close", () => { clearInterval(keepAlive); group.delete(res); if (!group.size) clients.delete(room.id); });
 });
 
+app.get("/terms", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.sendFile(path.resolve("public/terms.html"));
+});
+app.get("/privacy", (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  res.sendFile(path.resolve("public/privacy.html"));
+});
+
 app.use(express.static("public", {
   dotfiles: "deny",
   maxAge: "1h",

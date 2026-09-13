@@ -149,13 +149,14 @@ Open the host Settings page and copy the displayed redirect URL into the Discord
 
 In the Discord Developer Portal:
 
-1. Under Installation, enable both User Install and Guild Install so the Activity can launch in servers, DMs, and Group DMs.
-2. Under Activities, enable Activities and select the supported desktop platform.
-3. Add the URL mapping `/` to `pngcalls.yarnobachmann.nl`.
-4. Under General Information, upload `public/assets/discord/pngcalls-activity-icon.gif` as the application image. Use the adjacent PNG fallback if the portal does not accept animated artwork.
-5. Under Activities, upload `public/assets/discord/pngcalls-activity-banner.png` as the Activity banner.
-6. Add the host Discord account as an application tester while the app is in development.
-7. Request Discord approval for `rpc.voice.read` before distributing the Activity publicly.
+1. Under General Information or App Verification, set the Terms of Service URL to `https://pngcalls.yarnobachmann.nl/terms` and the Privacy Policy URL to `https://pngcalls.yarnobachmann.nl/privacy`.
+2. Under Installation, enable both User Install and Guild Install so the Activity can launch in servers, DMs, and Group DMs.
+3. Under Activities, enable Activities and select the supported desktop platform.
+4. Add the URL mapping `/` to `pngcalls.yarnobachmann.nl`.
+5. Under General Information, upload `public/assets/discord/pngcalls-activity-icon.gif` as the application image. Use the adjacent PNG fallback if the portal does not accept animated artwork.
+6. Under Activities, upload `public/assets/discord/pngcalls-activity-banner.png` as the Activity banner.
+7. Add the host Discord account as an application tester while the app is in development.
+8. Request Discord approval for `rpc.voice.read` before distributing the Activity publicly.
 
 Discord does not let PNGCalls change Developer Portal artwork through the client ID or client secret. Download the prepared files from the Discord artwork section in PNGCalls Settings and upload them to the two portal fields manually.
 

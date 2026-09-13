@@ -43,6 +43,14 @@ let activity;
 let guestPresence;
 try {
   await waitForServer;
+  const termsPage = await fetch(`${baseUrl}/terms`);
+  assert.equal(termsPage.status, 200);
+  assert.match(await termsPage.text(), /Terms of Service/);
+  const privacyPage = await fetch(`${baseUrl}/privacy`);
+  assert.equal(privacyPage.status, 200);
+  const privacyCopy = await privacyPage.text();
+  assert.match(privacyCopy, /Privacy Policy/);
+  assert.match(privacyCopy, /does not record microphone audio or Discord call audio/i);
   const setupResponse = await fetch(`${baseUrl}/api/auth/setup`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -75,7 +83,9 @@ try {
   const activityPage = await fetch(`${baseUrl}/?frame_id=test-frame&instance_id=test-instance&platform=desktop`);
   assert.equal(activityPage.status, 200);
   assert.match(activityPage.headers.get("content-security-policy"), /frame-ancestors https:\/\/discord\.com/);
-  assert.match(await activityPage.text(), /Discord Call Connector/i);
+  const activityCopy = await activityPage.text();
+  assert.match(activityCopy, /Discord Call Connector/i);
+  assert.match(activityCopy, /href="\/privacy"/);
   assert.equal(existsSync(path.join(testRoot, "data", ".credentials-key")), true);
   const oauthStart = await fetch(`${baseUrl}/auth/discord`, { headers: { Cookie: hostCookies }, redirect: "manual" });
   assert.equal(oauthStart.status, 302);

@@ -280,6 +280,10 @@ h1 { margin: 5px 0 0; font-family: "Arial Black", "Trebuchet MS", sans-serif; fo
 .resolution-editor #live-preview { position: absolute; inset: 0 auto auto 0; width: 1920px; height: 1080px; min-height: 0; aspect-ratio: auto; transform-origin: left top; border: 0; border-radius: 0; }
 
 .toast { position: fixed; right: 24px; bottom: 24px; background: var(--ink); color: #10120e; padding: 11px 15px; border-radius: 10px; font-weight: 700; box-shadow: 0 15px 50px #0008; z-index: 20; }
+.legal-links { position: fixed; left: 14px; bottom: 10px; z-index: 18; display: flex; gap: 12px; padding: 6px 9px; border-radius: 9px; background: #10080bcc; font-size: .74rem; }
+.legal-links a { color: var(--muted); text-decoration: none; }
+.legal-links a:hover, .legal-links a:focus-visible { color: var(--ink); text-decoration: underline; }
+.overlay-page .legal-links { display: none; }
 .modal { position: fixed; inset: 0; background: #000b; display: grid; place-items: center; padding: 20px; z-index: 30; }
 .modal-card { width: min(520px, 100%); background: #181315; border: 2px solid #090708; border-radius: 28px 17px 26px 15px; padding: 24px; box-shadow: 7px 8px 0 #090708; }
 .modal-card h2 { margin: 0 0 20px; }

@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#171113" />
+    <meta name="description" content="Privacy Policy for Zephikyu PNGCalls." />
+    <title>Privacy Policy | Zephikyu PNGCalls</title>
+    <link rel="icon" href="/assets/zeph.gif" type="image/gif" />
+    <link rel="stylesheet" href="/legal.css?v=1" />
+  </head>
+  <body>
+    <main class="legal-page">
+      <a class="brand" href="/"><img src="/assets/zeph.gif" alt="" /><span>Zephikyu <i>PNGCalls</i></span></a>
+      <p class="eyebrow">Legal</p>
+      <h1>Privacy Policy</h1>
+      <p class="updated">Effective and last updated: September 13, 2026</p>
+      <p class="summary">PNGCalls processes only the information needed to operate rooms and speaking-reactive overlays. It does not record microphone audio or Discord call audio.</p>
+
+      <h2>1. Who controls the data</h2>
+      <p>The operator of the PNGCalls instance you visit controls the information stored on that server. For <strong>pngcalls.yarnobachmann.nl</strong>, the service is operated as Zephikyu PNGCalls. The open-source software can also be self-hosted, in which case that server’s operator is responsible for its data practices.</p>
+
+      <h2>2. Information PNGCalls processes</h2>
+      <ul>
+        <li><strong>Host account:</strong> username, password hash and salt, login sessions, and security audit events.</li>
+        <li><strong>Rooms and participants:</strong> room names, display names, private room tokens, avatar settings, placement, fonts, colors, animation choices, presence, mute state, and speaking on or off state.</li>
+        <li><strong>Uploaded media:</strong> idle and talking PNG, JPEG, WebP, or GIF files chosen by a host or participant.</li>
+        <li><strong>Webcam mode:</strong> the latest compressed webcam frame is relayed to the overlay and replaced by newer frames. PNGCalls does not create a video recording.</li>
+        <li><strong>Discord integration:</strong> Discord user ID, username, avatar reference, OAuth scopes and encrypted access or refresh tokens, voice-context identifiers, participant presence, and speaking start or stop events.</li>
+        <li><strong>Technical and security data:</strong> timestamps, browser session cookies, and short-lived hashed IP information in audit events and rate-limiting data.</li>
+      </ul>
+
+      <h2>3. Microphone and call audio</h2>
+      <p>For browser participants, microphone loudness is analyzed locally in the participant’s browser. The server receives speaking state and presence heartbeats, not microphone audio. The Discord Activity receives speaking events from Discord and forwards speaking state; it does not receive or send the call’s audio.</p>
+
+      <h2>4. How information is used</h2>
+      <p>Information is used to authenticate the host, keep invited players connected, render the selected overlay, restore participant and layout settings, connect the Discord Activity, prevent abuse, diagnose failures, and protect the service. PNGCalls does not sell personal information or use it for advertising.</p>
+
+      <h2>5. Sharing and recipients</h2>
+      <p>Participant names, avatars, webcam frames, and speaking state are shown to the room host and anyone who has the private overlay link. Discord receives OAuth requests needed to authorize the integration, and PNGCalls requests Discord profile and call-context data for the connector. Hosting and network providers may process traffic as needed to deliver the service. No other sharing occurs unless required by law or directed by the user.</p>
+
+      <h2>6. Storage, security, and retention</h2>
+      <p>Room settings and uploaded images remain on the PNGCalls server until removed by the host or participant, the room is deleted, or the operator removes them. The latest webcam frame can remain until it is replaced, the player or room is removed, or the invitation is reset. Discord credentials are encrypted at rest. Private links and cookies are used to control access, but no internet service can promise absolute security.</p>
+
+      <h2>7. Your choices and deletion</h2>
+      <p>Participants can leave and use the option to forget their saved browser setup. Hosts can remove players, delete uploaded media by replacing or removing a player, reset invitation links, disconnect Discord, remove its configuration, and delete rooms. If you cannot complete a request with those controls, contact the host who invited you or the instance operator and include the room and display name, but never send a private room token publicly.</p>
+
+      <h2>8. Local browser data</h2>
+      <p>PNGCalls uses local browser storage to remember tutorial completion, the selected room, guest setup preferences, microphone or camera choices, and crop settings. Host and guest cookies maintain authenticated sessions or reconnect a saved guest. You can clear this information using the app’s forget controls or your browser settings.</p>
+
+      <h2>9. International use and children</h2>
+      <p>Information may be processed where the instance and its service providers operate. PNGCalls is not directed to children below the minimum age required for Discord or online consent in their country.</p>
+
+      <h2>10. Changes and contact</h2>
+      <p>This policy may be updated when PNGCalls changes. The current version and date will remain at this URL. For privacy questions or requests, contact the operator who provided the invitation. For this hosted instance, use the project’s <a href="https://github.com/yarnobachmann/Zephikyu-PNGCalls" rel="noopener">GitHub repository</a> without posting private tokens or sensitive information.</p>
+
+      <nav class="legal-nav" aria-label="Legal pages"><a href="/">Return to PNGCalls</a><a href="/terms">Terms of Service</a></nav>
+    </main>
+  </body>
+</html>
