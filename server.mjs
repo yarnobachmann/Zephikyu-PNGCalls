@@ -34,6 +34,8 @@ const discordStates = new Map();
 const discordCompanions = new Map();
 const discordActivities = new Map();
 const discordActivitySessions = new Map();
+// Who is talking right now according to the open guest connections; ahead of the database.
+const liveSpeaking = new Map();
 const discordOAuthCookie = "zephikyu_discord_oauth";
 const auditSalt = crypto.randomBytes(32);
 const allowedImages = new Map([["image/png", "png"], ["image/jpeg", "jpg"], ["image/webp", "webp"], ["image/gif", "gif"]]);
@@ -254,7 +256,7 @@ function publicRoom(room) {
       displaySize: boundedNumber(player.displaySize, 0.4, 2.5, 1), displayLayer: Math.round(boundedNumber(player.displayLayer, 0, 1000, 0)),
       idleTransparent: player.idleTransparent !== false,
       webcamImage: player.mediaMode === "webcam" ? `/api/webcam/${room.id}/${room.overlayToken}/${player.id}` : null,
-      speaking: Boolean(player.presence?.speaking), muted: Boolean(player.presence?.muted), source: player.presence?.source || "manual",
+      speaking: liveSpeaking.get(player.id) ?? Boolean(player.presence?.speaking), muted: Boolean(player.presence?.muted), source: player.presence?.source || "manual",
     })),
     onlineCount: active.length, updatedAt: room.updatedAt.getTime(),
   };
@@ -263,6 +265,11 @@ function publicRoom(room) {
 async function roomPayload(roomId) {
   const room = await prisma.room.findUnique({ where: { id: roomId }, include: { players: { include: { presence: true } } } });
   return room ? publicRoom(room) : null;
+}
+// Talking changes are sent on their own, before any database work, to keep the delay small.
+function sendSpeaking(roomId, playerId, speaking) {
+  const message = JSON.stringify({ type: "speaking", playerId, speaking });
+  for (const socket of overlayClients.get(roomId) || []) if (socket.readyState === WebSocket.OPEN) socket.send(message);
 }
 async function broadcast(roomId) {
   const payload = await roomPayload(roomId);
@@ -845,7 +852,9 @@ app.post("/api/join/:sessionId/:joinToken", joinLimit, async (req, res) => {
   if (room.players.length >= maxPlayersPerRoom) return res.status(409).json({ error: "This room is full. Ask the host to remove old players." });
   const player = await prisma.player.create({ data: {
     id: token(8), roomId: room.id, name: cleanText(req.body?.name, "Player", 60), accent: /^#[0-9a-f]{6}$/i.test(req.body?.accent) ? req.body.accent : "#d0193c",
-    pinned: false, joinKey: token(24), mediaMode: req.body?.mediaMode === "webcam" ? "webcam" : "png", speakingAnimation: speakingAnimation(req.body?.speakingAnimation), nameFont: nameFont(req.body?.nameFont),
+    pinned: false, joinKey: token(24), mediaMode: req.body?.mediaMode === "webcam" ? "webcam" : "png",
+    // A camera starts fully visible; pictures start dimmed while quiet.
+    idleTransparent: req.body?.mediaMode !== "webcam", speakingAnimation: speakingAnimation(req.body?.speakingAnimation), nameFont: nameFont(req.body?.nameFont),
     nameOffsetX: boundedNumber(req.body?.nameOffsetX, -100, 100, 0), nameOffsetY: boundedNumber(req.body?.nameOffsetY, -100, 100, 8), nameVisible: req.body?.nameVisible !== false, presence: { create: { source: "browser" } },
   } });
   await prisma.room.update({ where: { id: room.id }, data: { updatedAt: new Date() } }); await audit(req, "guest.join", "success", room.id, "guest"); await broadcast(room.id);
@@ -858,6 +867,15 @@ async function guestGuard(req, res, next) {
   req.room = room; req.player = player; next();
 }
 app.post("/api/join/:sessionId/:joinToken/:playerId/images", joinLimit, guestGuard, upload.fields([{ name: "idle", maxCount: 1 }, { name: "talking", maxCount: 1 }]), saveImages);
+app.put("/api/join/:sessionId/:joinToken/:playerId/look", guestGuard, async (req, res) => {
+  const player = await prisma.player.update({ where: { id: req.player.id }, data: {
+    idleTransparent: req.body?.idleTransparent === undefined ? req.player.idleTransparent : Boolean(req.body.idleTransparent),
+    speakingAnimation: req.body?.speakingAnimation === undefined ? speakingAnimation(req.player.speakingAnimation) : speakingAnimation(req.body.speakingAnimation),
+  } });
+  await prisma.room.update({ where: { id: req.room.id }, data: { updatedAt: new Date() } });
+  await broadcast(req.room.id);
+  res.json(withoutKey(player));
+});
 app.put("/api/join/:sessionId/:joinToken/:playerId/name-style", guestGuard, async (req, res) => {
   const player = await prisma.player.update({ where: { id: req.player.id }, data: {
     nameFont: nameFont(req.body?.nameFont ?? req.player.nameFont),
@@ -1005,11 +1023,18 @@ guestPresenceSockets.on("connection", (socket, context) => {
     if (isBinary || message.length > 16 * 1024) return socket.close(4003, "Text state required");
     try {
       const payload = JSON.parse(String(message));
-      if (payload?.type === "state") updatePresence(Boolean(payload.speaking), true);
+      if (payload?.type === "state") {
+        const next = Boolean(payload.speaking);
+        liveSpeaking.set(context.playerId, next);
+        sendSpeaking(context.roomId, context.playerId, next);
+        // The full room is only needed by listeners that do not understand the short message.
+        updatePresence(next, Boolean(clients.get(context.roomId)?.size));
+      }
     } catch {}
   });
   socket.on("close", () => {
     clearInterval(presencePulse);
+    liveSpeaking.delete(context.playerId);
     prisma.presence.updateMany({ where: { playerId: context.playerId }, data: { speaking: false, lastSeen: new Date() } }).then(() => broadcast(context.roomId)).catch(() => {});
   });
 });
@@ -1034,7 +1059,7 @@ webcamSockets.on("connection", (socket, context) => {
     const last = frame.length - 1;
     if (!isBinary || frame.length < 100 || frame.length > 512 * 1024 || frameCount > 65 || frame[0] !== 0xff || frame[1] !== 0xd8 || frame[last - 1] !== 0xff || frame[last] !== 0xd9) return;
     for (const viewer of webcamViewers.get(key) || []) {
-      if (viewer.readyState === WebSocket.OPEN && viewer.bufferedAmount < 1024 * 1024) viewer.send(frame, { binary: true });
+      if (viewer.readyState === WebSocket.OPEN && viewer.bufferedAmount < 128 * 1024) viewer.send(frame, { binary: true });
     }
   });
   socket.on("close", () => { if (webcamPublishers.get(key) === socket) webcamPublishers.delete(key); });

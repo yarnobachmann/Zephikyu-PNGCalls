@@ -544,7 +544,7 @@ function stopDashboardLive() {
 }
 
 function playerSignature(players = []) {
-  return players.map((player) => [player.id, player.mediaMode, player.idleImage || "", player.talkingImage || "", player.discordAvatar || "", player.useDiscordAvatar !== false, player.nameBackground || "solid", player.idleTransparent !== false, player.overlayVisible !== false].join(":")).join("|");
+  return players.map((player) => [player.id, player.mediaMode, player.idleImage || "", player.talkingImage || "", player.discordAvatar || "", player.useDiscordAvatar !== false, player.nameBackground || "solid", player.overlayVisible !== false].join(":")).join("|");
 }
 
 function playerVisibilityButton(player) {
@@ -578,6 +578,15 @@ function automaticLayoutPlayers(players = [], layout = "row") {
     }
     return { ...player, positionX: x, positionY: y, displaySize: size, displayLayer: index };
   });
+}
+
+// A talking change on its own: switch the picture straight away.
+function applySpeaking(avatar, speaking) {
+  if (!avatar || avatar.dataset.speaking === String(speaking)) return;
+  avatar.dataset.speaking = String(speaking);
+  avatar.classList.toggle("speaking", speaking);
+  const idle = avatar.querySelector(".avatar-img-idle");
+  if (idle) syncAnimatedGifPlayback(avatar, idle.dataset.source || "", avatar.querySelector(".avatar-img-talking")?.dataset.source || "", speaking);
 }
 
 function applyPlayerState(avatar, player, includePlacement = true) {
@@ -622,6 +631,13 @@ function connectDashboardWebcams() {
 
 function syncDashboardLive(data) {
   if (!session || !document.querySelector(".shell")) return;
+  if (data.type === "speaking") {
+    const player = session.players.find((entry) => entry.id === data.playerId);
+    if (player) player.speaking = data.speaking;
+    applySpeaking(document.querySelector(`#live-preview .avatar[data-player-id="${CSS.escape(data.playerId)}"]`), data.speaking);
+    document.querySelector(`.mic[data-id="${CSS.escape(data.playerId)}"]`)?.classList.toggle("talking", data.speaking);
+    return;
+  }
   if (playerSignature(session.players) !== playerSignature(data.players)) {
     const secrets = { joinToken: session.joinToken, overlayToken: session.overlayToken };
     session = { ...data, ...secrets };
@@ -827,7 +843,6 @@ function bindPlacementEditor() {
     playerVisibilityInput.value = player.overlayVisible === false ? "hidden" : "shown";
     if (idleAppearanceInput) idleAppearanceInput.value = player.idleTransparent === false ? "solid" : "faded";
     if (namePositionInput) namePositionInput.value = player.nameVisible === false ? "hidden" : "current";
-    if (idleAppearanceRow) idleAppearanceRow.hidden = player.mediaMode === "webcam";
     preview.querySelectorAll(".avatar").forEach((entry) => entry.classList.toggle("placement-selected", entry.dataset.playerId === player.id));
   };
   playerVisibilityInput.onchange = async () => {
@@ -1383,6 +1398,7 @@ async function runJoin() {
     accent: player.accent || previous.accent || "#d0193c",
     speakingAnimation: player.speakingAnimation || previous.speakingAnimation || "none",
     mediaMode: player.mediaMode || previous.mediaMode || "png",
+    idleTransparent: player.idleTransparent ?? previous.idleTransparent,
     idleImage: player.idleImage || previous.idleImage || "",
     talkingImage: player.talkingImage || previous.talkingImage || player.idleImage || previous.idleImage || "",
     microphoneDeviceId: String(previous.microphoneDeviceId || ""),
@@ -1576,6 +1592,7 @@ async function runJoin() {
           nameOffsetY: namePosition.y,
           nameVisible: selectedNamePosition !== "hidden",
           displaySize: joined.player?.displaySize ?? 1,
+          idleTransparent: joined.player?.idleTransparent,
           positionX: joined.player?.positionX ?? null,
           positionY: joined.player?.positionY ?? null,
           customLayout: false,
@@ -1655,8 +1672,13 @@ async function startMic(id, joinToken, identity, storageKey) {
     ${brandMarkup()}
     <div class="eyebrow">Connected as ${escapeHtml(identity.name)}</div>
     <h1>Keep this tab open</h1>
-    <p class="join-copy">${useWebcam ? "Your camera frames go to this PNGCalls server while this tab stays open." : "You can minimize this window. Only your speaking status is sent to the overlay."}</p>
+    <p class="join-copy">${useWebcam ? "Your camera frames go to this PNGCalls server while this tab stays open. You can minimize this window." : "You can minimize this window. Only your speaking status is sent to the overlay."}</p>
     <section class="guest-preview-panel"><div class="guest-preview-heading"><strong>Your overlay preview</strong><span>Speak to test it</span></div><div id="guest-live-preview" class="preview guest-relative-layout ${identity.customLayout ? "custom-layout" : ""}">${avatarMarkup(previewPlayer)}</div></section>
+    <section class="crop-controls guest-name-controls">
+      <div class="crop-heading"><strong>Your look</strong><span id="guest-look-save-state" class="hint">Changes save to the overlay</span></div>
+      <div class="field"><label for="guest-idle-look">When you are quiet</label><select id="guest-idle-look" class="input"><option value="solid" ${identity.idleTransparent === false ? "selected" : ""}>Fully visible</option><option value="faded" ${identity.idleTransparent === false ? "" : "selected"}>Dimmed</option></select></div>
+      <div class="field"><label for="guest-animation">While speaking</label><select id="guest-animation" class="input"><option value="none">No movement</option>${speakingAnimationOptions(identity.speakingAnimation)}</select></div>
+    </section>
     <section id="guest-name-controls" class="crop-controls guest-name-controls">
       <div class="crop-heading"><strong>Adjust your name</strong><span id="guest-name-save-state" class="hint">Changes save to the overlay</span></div>
       <div class="field"><label for="guest-name-font">Font</label><select id="guest-name-font" class="input font-${normalizeNameFont(identity.nameFont)}">${nameFontOptions(normalizeNameFont(identity.nameFont))}</select></div>
@@ -1714,6 +1736,27 @@ async function startMic(id, joinToken, identity, storageKey) {
   });
   guestNameFont.onchange = saveGuestNameControls;
   guestNameVisibility.onchange = saveGuestNameControls;
+  const guestIdleLook = document.querySelector("#guest-idle-look");
+  const guestAnimation = document.querySelector("#guest-animation");
+  guestAnimation.value = normalizeSpeakingAnimation(identity.speakingAnimation);
+  previewAvatar.classList.toggle("idle-opaque", identity.idleTransparent === false);
+  const saveGuestLook = async () => {
+    const state = document.querySelector("#guest-look-save-state");
+    identity.idleTransparent = guestIdleLook.value !== "solid";
+    identity.speakingAnimation = guestAnimation.value;
+    localStorage.setItem(storageKey, JSON.stringify(identity));
+    applyPlayerState(previewAvatar, { ...identity, speaking: previewAvatar.dataset.speaking === "true" }, false);
+    state.textContent = "Saving...";
+    try {
+      await api(`/api/join/${id}/${joinToken}/${identity.playerId}/look`, { method: "PUT", body: JSON.stringify({ idleTransparent: identity.idleTransparent, speakingAnimation: identity.speakingAnimation }) });
+      state.textContent = "Saved to the overlay";
+    } catch (error) {
+      state.textContent = "Could not save";
+      toast(error.message);
+    }
+  };
+  guestIdleLook.onchange = saveGuestLook;
+  guestAnimation.onchange = saveGuestLook;
   const syncGuestPlayerState = (player, customLayout) => {
     if (!player || player.id !== identity.playerId) return;
     const localSettings = {
@@ -1736,6 +1779,8 @@ async function startMic(id, joinToken, identity, storageKey) {
     guestPreview.classList.toggle("custom-layout", identity.customLayout);
     previewAvatar.style.setProperty("--size", clamp(identity.displaySize || 1, 0.4, 2.5));
     applyPlayerState(previewAvatar, { ...identity, positionX: null, positionY: null }, false);
+    guestIdleLook.value = identity.idleTransparent === false ? "solid" : "faded";
+    guestAnimation.value = normalizeSpeakingAnimation(identity.speakingAnimation);
     guestNameFont.value = normalizeNameFont(identity.nameFont);
     guestNameVisibility.value = identity.nameVisible === false ? "hidden" : "visible";
     guestNameSize.value = clamp(identity.nameSize ?? 1, 0.5, 3);
@@ -1748,6 +1793,7 @@ async function startMic(id, joinToken, identity, storageKey) {
   };
   document.querySelector("#leave-room").onclick = async () => {
     leaving = true;
+    stopCameraWorker();
     presenceSocket?.close();
     stream?.getTracks().forEach((track) => track.stop());
     document.querySelector("#leave-room").disabled = true;
@@ -1798,6 +1844,7 @@ async function startMic(id, joinToken, identity, storageKey) {
 
   const requestedFps = identity.cameraFps === 60 ? 60 : 30;
   let stream;
+  let stopCameraWorker = () => {};
   const requestMedia = () => {
     const camera = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: requestedFps, max: requestedFps } };
     if (identity.cameraDeviceId) camera.deviceId = { exact: identity.cameraDeviceId };
@@ -1854,30 +1901,46 @@ async function startMic(id, joinToken, identity, storageKey) {
     connectPublisher();
     let sendingFrame = false;
     let fallbackSentAt = 0;
-    let frameTimer;
-    const captureFrame = () => {
-      if (sendingFrame || video.readyState < 2) return;
-      sendingFrame = true;
-      canvas.toBlob(async (blob) => {
-        try {
-          if (blob && cameraSocket?.readyState === WebSocket.OPEN && cameraSocket.bufferedAmount < 1024 * 1024) cameraSocket.send(blob);
-          else if (blob && Date.now() - fallbackSentAt > 250) {
-            fallbackSentAt = Date.now();
-            await api(`/api/join/${id}/${joinToken}/${identity.playerId}/webcam-frame`, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: blob });
-          }
-        } catch {}
-        sendingFrame = false;
-      }, "image/jpeg", 0.68);
+    // A separate canvas: the preview is only redrawn while this window is visible.
+    const output = Object.assign(document.createElement("canvas"), { width: 640, height: 360 });
+    const worker = new Worker("/camera-worker.js");
+    const sendFrame = async (blob) => {
+      try {
+        if (blob && cameraSocket?.readyState === WebSocket.OPEN) {
+          // On a slow connection frames are skipped, not queued, so the picture does not lag behind.
+          if (cameraSocket.bufferedAmount < 192 * 1024) cameraSocket.send(blob);
+        } else if (blob && Date.now() - fallbackSentAt > 250) {
+          fallbackSentAt = Date.now();
+          await api(`/api/join/${id}/${joinToken}/${identity.playerId}/webcam-frame`, { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: blob });
+        }
+      } catch {}
+      sendingFrame = false;
     };
+    const captureFrame = async () => {
+      if (leaving || sendingFrame || !drawCroppedFrame(video, output, crop)) return;
+      sendingFrame = true;
+      try {
+        if (typeof OffscreenCanvas === "function") {
+          const picture = await createImageBitmap(output);
+          worker.postMessage({ picture }, [picture]);
+        } else {
+          // Older browsers cannot encode in the worker, so it only keeps time for them.
+          output.toBlob(sendFrame, "image/jpeg", 0.68);
+        }
+      } catch {
+        sendingFrame = false;
+      }
+    };
+    worker.onmessage = (event) => (event.data.tick ? captureFrame() : sendFrame(event.data.blob));
+    stopCameraWorker = () => worker.terminate();
     const setFrameRate = async (fps) => {
-      clearInterval(frameTimer);
       identity.cameraFps = fps === 60 ? 60 : 30;
       localStorage.setItem(storageKey, JSON.stringify(identity));
       const videoTrack = stream.getVideoTracks()[0];
       if (videoTrack?.applyConstraints) {
         await videoTrack.applyConstraints({ frameRate: { ideal: identity.cameraFps, max: identity.cameraFps } }).catch(() => {});
       }
-      frameTimer = setInterval(captureFrame, 1000 / identity.cameraFps);
+      worker.postMessage({ interval: 1000 / identity.cameraFps });
     };
     const fpsSelect = document.querySelector("#live-camera-fps");
     fpsSelect.onchange = () => { setFrameRate(Number(fpsSelect.value)); };
@@ -1899,7 +1962,7 @@ async function startMic(id, joinToken, identity, storageKey) {
   const source = audioContext.createMediaStreamSource(stream);
   document.addEventListener("visibilitychange", () => { if (!document.hidden && audioContext.state === "suspended") audioContext.resume().catch(() => {}); });
   try {
-    await audioContext.audioWorklet.addModule("/speech-detector-worklet.js?v=1");
+    await audioContext.audioWorklet.addModule("/speech-detector-worklet.js?v=2");
     const detector = new AudioWorkletNode(audioContext, "pngcalls-speech-detector");
     const silentOutput = audioContext.createGain();
     silentOutput.gain.value = 0;
@@ -1919,10 +1982,10 @@ async function startMic(id, joinToken, identity, storageKey) {
       const level = Math.sqrt(energy / samples.length);
       const detected = level > 0.035;
       silenceFrames = detected ? 0 : silenceFrames + 1;
-      updateSpeaking(detected || (speaking && silenceFrames < 10), level);
+      updateSpeaking(detected || (speaking && silenceFrames < 8), level);
     };
     measure();
-    setInterval(measure, 80);
+    setInterval(measure, 40);
   }
 }
 
@@ -1964,12 +2027,20 @@ async function runOverlay() {
       const protocol = location.protocol === "https:" ? "wss:" : "ws:";
       stateSocket = new WebSocket(`${protocol}//${location.host}/ws/overlay/${encodeURIComponent(id)}/${encodeURIComponent(overlayToken)}`);
       stateSocket.onmessage = (event) => {
-        try { render(JSON.parse(String(event.data))); } catch {}
+        try {
+          const data = JSON.parse(String(event.data));
+          if (data.type === "speaking") applySpeaking(app.querySelector(`.avatar[data-player-id="${CSS.escape(data.playerId)}"]`), data.speaking);
+          else render(data);
+        } catch {}
       };
       stateSocket.onclose = () => setTimeout(connectState, 1000);
     };
     connectState();
-    setInterval(() => refresh().catch(() => {}), 2000);
+    let polls = 0;
+    setInterval(() => {
+      if (stateSocket?.readyState === WebSocket.OPEN && ++polls % 3) return;
+      refresh().catch(() => {});
+    }, 2000);
   } catch {
     app.innerHTML = "";
   }

@@ -68,6 +68,33 @@ try {
   }
   assert.equal((await fetch(`${baseUrl}/api/webcam/${room.sessionId}/${room.overlayToken}/${guest.playerId}`)).status, 200);
 
+  // A talking change reaches the overlay at once, as its own small message.
+  const watcher = await open(`/ws/overlay/${room.sessionId}/${room.overlayToken}`);
+  sockets.push(watcher);
+  await pause();
+  assert.equal(JSON.parse(watcher.messages[0]).players[0].idleTransparent, false, "a camera starts fully visible");
+  const arrival = (speaking) => new Promise((resolve) => {
+    const started = performance.now();
+    const listen = (data) => {
+      const message = JSON.parse(String(data));
+      if (message.type === "speaking" && message.speaking === speaking) { watcher.off("message", listen); resolve(performance.now() - started); }
+    };
+    watcher.on("message", listen);
+    guestSocket.send(JSON.stringify({ type: "state", speaking }));
+  });
+  const delays = [];
+  for (let i = 0; i < 10; i++) delays.push(await arrival(i % 2 === 0));
+  console.log(`speaking change reaches the overlay in ${Math.max(...delays).toFixed(1)} ms at most`);
+  await arrival(true);
+  const during = await (await fetch(`${baseUrl}/api/overlay/${room.sessionId}/${room.overlayToken}`)).json();
+  assert.equal(during.players[0].speaking, true, "the full room agrees");
+
+  const look = await fetch(`${baseUrl}/api/join/${room.sessionId}/${room.joinToken}/${guest.playerId}/look`, { method: "PUT", headers: { "Content-Type": "application/json", Cookie: guestCookie }, body: JSON.stringify({ idleTransparent: true, speakingAnimation: "bounce" }) });
+  assert.equal(look.status, 200);
+  const looked = await look.json();
+  assert.deepEqual([looked.idleTransparent, looked.speakingAnimation, "joinKey" in looked], [true, "bounce", false]);
+  assert.equal((await fetch(`${baseUrl}/api/join/${room.sessionId}/${room.joinToken}/${guest.playerId}/look`, { method: "PUT" })).status, 401);
+
   // Oversized messages close that connection, not the server.
   for (const [url, cookie] of [["/ws/discord"], [`/ws/overlay/${room.sessionId}/${room.overlayToken}`], [`/ws/join/${room.sessionId}/${room.joinToken}/${guest.playerId}`, guestCookie]]) {
     const socket = await open(url, cookie);
