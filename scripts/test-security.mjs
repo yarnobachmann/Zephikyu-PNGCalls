@@ -10,7 +10,7 @@ const port = 4193;
 const baseUrl = `http://127.0.0.1:${port}`;
 const socketUrl = `ws://127.0.0.1:${port}`;
 const testRoot = mkdtempSync(path.join(os.tmpdir(), "pngcalls-security-test-"));
-const env = { ...process.env, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: path.join(testRoot, "data"), UPLOAD_DIR: path.join(testRoot, "uploads"), NODE_ENV: "test", SETUP_CODE: "test-setup-code", CLIENT_IP_HEADER: "cf-connecting-ip" };
+const env = { ...process.env, PORT: String(port), HOST: "127.0.0.1", DATA_DIR: path.join(testRoot, "data"), UPLOAD_DIR: path.join(testRoot, "uploads"), NODE_ENV: "test", SETUP_CODE: "test-setup-code", CLIENT_IP_HEADER: "cf-connecting-ip", DEFAULT_ROOM_ID: "test-default", DEFAULT_JOIN_TOKEN: "test-default-join-key-0001", DEFAULT_OVERLAY_TOKEN: "test-default-overlay-key-01" };
 
 assert.equal(spawnSync(process.execPath, ["scripts/init-db.mjs"], { env, stdio: "inherit" }).status, 0);
 const server = spawn(process.execPath, ["server.mjs"], { env, stdio: ["ignore", "pipe", "ignore"] });
@@ -48,6 +48,11 @@ try {
   assert.equal((await post("/api/auth/login", account, { "cf-connecting-ip": "203.0.113.9" })).status, 200);
 
   const room = await (await post("/api/sessions", { name: "Test" }, host)).json();
+  // The default room from the settings exists with exactly those links and is listed first.
+  assert.equal((await (await fetch(`${baseUrl}/api/sessions`, { headers: host })).json())[0].id, env.DEFAULT_ROOM_ID);
+  assert.equal((await fetch(`${baseUrl}/api/overlay/${env.DEFAULT_ROOM_ID}/${env.DEFAULT_OVERLAY_TOKEN}`)).status, 200);
+  assert.equal((await fetch(`${baseUrl}/join/${env.DEFAULT_ROOM_ID}/${env.DEFAULT_JOIN_TOKEN}`)).status, 200);
+
   const joined = await post(`/api/join/${room.sessionId}/${room.joinToken}`, { name: "Cam", mediaMode: "webcam" });
   const guestCookie = cookiesFrom(joined);
   const guest = await joined.json();

@@ -342,6 +342,21 @@ async function importLegacyState() {
   console.log("Imported existing JSON data into SQLite");
 }
 
+// A room whose join and OBS links stay the same, even on a new or emptied database.
+// The links are secrets, so they come from the settings and never from the code.
+async function ensureDefaultRoom() {
+  const { DEFAULT_ROOM_ID: id, DEFAULT_JOIN_TOKEN: joinToken, DEFAULT_OVERLAY_TOKEN: overlayToken, DEFAULT_ROOM_NAME: name } = process.env;
+  if (!id && !joinToken && !overlayToken) return;
+  if (!id || cleanId(id) !== id || !(joinToken?.length >= 20) || !(overlayToken?.length >= 20)) {
+    console.warn("Default room skipped: set DEFAULT_ROOM_ID, DEFAULT_JOIN_TOKEN and DEFAULT_OVERLAY_TOKEN (keys of 20 characters or more).");
+    return;
+  }
+  // An existing room is left alone, so renewing a leaked link in the dashboard sticks.
+  if (await prisma.room.findUnique({ where: { id }, select: { id: true } })) return;
+  await prisma.room.create({ data: { id, joinToken, overlayToken, name: cleanText(name, "My PNGCalls crew", 80) } });
+  console.log("Created the default room");
+}
+
 const storage = multer.diskStorage({
   destination: (_req, _file, done) => done(null, uploadDir),
   filename: (req, file, done) => done(null, `${cleanId(req.params.sessionId)}-${cleanId(req.params.playerId)}-${file.fieldname}-${token(7)}${path.extname(file.originalname).toLowerCase()}`),
@@ -594,6 +609,8 @@ app.delete("/api/sessions/:sessionId/discord-companion/pair", requireHost, requi
 
 app.get("/api/sessions", requireHost, async (_req, res) => {
   const rooms = await prisma.room.findMany({ orderBy: { updatedAt: "desc" }, select: { id: true, name: true, updatedAt: true } });
+  // The default room is always listed first.
+  rooms.sort((a, b) => (b.id === process.env.DEFAULT_ROOM_ID) - (a.id === process.env.DEFAULT_ROOM_ID));
   res.json(rooms.map((room) => ({ ...room, updatedAt: room.updatedAt.getTime() })));
 });
 app.post("/api/sessions", requireHost, requireCsrf, async (req, res) => {
@@ -970,6 +987,7 @@ app.use((error, req, res, _next) => {
 });
 
 await importLegacyState();
+await ensureDefaultRoom();
 const trimAudit = () => prisma.auditEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - auditDays * 86_400_000) } } }).catch((error) => console.error("Audit cleanup failed", error));
 await trimAudit();
 setInterval(trimAudit, 86_400_000).unref();

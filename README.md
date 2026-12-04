@@ -115,6 +115,7 @@ Set `PUBLIC_URL` in `compose.yaml` to the HTTPS address that players and OBS can
 | `PUBLIC_URL` | The HTTPS address players and OBS use. |
 | `CREDENTIALS_KEY` | A long random value that encrypts the saved Discord secrets. |
 | `SETUP_CODE` | Needed to create the first host account, so nobody else can claim a new install. |
+| `DEFAULT_ROOM_ID`, `DEFAULT_JOIN_TOKEN`, `DEFAULT_OVERLAY_TOKEN` | Optional. A room that keeps the same join and OBS links, also on a new database. The three parts come from the links `/join/ID/JOIN_TOKEN` and `/overlay/ID/OVERLAY_TOKEN`. Keep them secret. A room that already exists is not changed. `DEFAULT_ROOM_NAME` names it. |
 | `CLIENT_IP_HEADER` | `cf-connecting-ip` behind Cloudflare, so login limits count each visitor separately. Leave empty if the server can be reached without that proxy. |
 
 Keep `/app/data` and `/app/uploads` on persistent volumes.
