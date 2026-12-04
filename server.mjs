@@ -4,7 +4,7 @@ import path from "node:path";
 import express from "express";
 import multer from "multer";
 import helmet from "helmet";
-import { rateLimit } from "express-rate-limit";
+import { rateLimit, ipKeyGenerator } from "express-rate-limit";
 import { fileTypeFromBuffer, fileTypeFromFile } from "file-type";
 import { PrismaClient } from "@prisma/client";
 import WebSocket, { WebSocketServer } from "ws";
@@ -16,6 +16,12 @@ const uploadDir = path.resolve(process.env.UPLOAD_DIR || "./uploads");
 const stateFile = path.join(dataDir, "state.json");
 const credentialKeyFile = path.join(dataDir, ".credentials-key");
 const maxUploadBytes = Number(process.env.MAX_UPLOAD_MB || 8) * 1024 * 1024;
+// Behind Cloudflare every visitor arrives from a Cloudflare address; name the header that holds
+// the real one (cf-connecting-ip). Only set this when the server cannot be reached around that proxy.
+const clientIpHeader = String(process.env.CLIENT_IP_HEADER || "").toLowerCase();
+const setupCode = String(process.env.SETUP_CODE || "");
+const maxPlayersPerRoom = 50;
+const auditDays = 90;
 process.env.DATABASE_URL = `file:${path.join(dataDir, "zephikyu.db").replaceAll("\\", "/")}`;
 fs.mkdirSync(dataDir, { recursive: true });
 fs.mkdirSync(uploadDir, { recursive: true });
@@ -158,7 +164,8 @@ const cookieSecure = (req) => req.secure || req.headers["x-forwarded-proto"] ===
 function setCookie(res, name, value, maxAge, secure, httpOnly = true, sameSite = "Strict") {
   res.append("Set-Cookie", `${name}=${encodeURIComponent(value)}; SameSite=${sameSite}; Path=/; Max-Age=${maxAge}${httpOnly ? "; HttpOnly" : ""}${secure ? "; Secure" : ""}`);
 }
-const ipHash = (req) => crypto.createHmac("sha256", auditSalt).update(String(req.ip || "unknown")).digest("hex").slice(0, 24);
+const clientIp = (req) => String((clientIpHeader && req.headers[clientIpHeader]) || req.ip || "unknown");
+const ipHash = (req) => crypto.createHmac("sha256", auditSalt).update(clientIp(req)).digest("hex").slice(0, 24);
 async function audit(req, action, outcome, target = null, actor = "host") {
   await prisma.auditEvent.create({ data: { action, outcome, actor, target, ipHash: ipHash(req) } }).catch((error) => console.error("Audit write failed", error));
 }
@@ -203,6 +210,9 @@ async function issueHostSession(req, res) {
   setCookie(res, "zephikyu_csrf", csrf, maxAge, secure, false);
   return csrf;
 }
+
+// A player's key lives only in their cookie, never in a response body.
+const withoutKey = ({ joinKey, ...player }) => player;
 
 async function getRoom(req, res) {
   const room = await prisma.room.findUnique({ where: { id: req.params.sessionId }, include: { players: { include: { presence: true } } } });
@@ -266,7 +276,8 @@ async function broadcast(roomId) {
   for (const socket of guestPresenceSockets.clients) {
     if (socket.roomId !== roomId || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount >= 256 * 1024) continue;
     const player = payload.players.find((entry) => entry.id === socket.playerId);
-    if (player) socket.send(JSON.stringify({ type: "player", player, customLayout }));
+    // Guests must not receive webcamImage: its address contains the private overlay key.
+    if (player) socket.send(JSON.stringify({ type: "player", player: { ...player, webcamImage: null }, customLayout }));
   }
 }
 
@@ -332,11 +343,12 @@ const upload = multer({
   storage, limits: { fileSize: maxUploadBytes, files: 2, fields: 4 },
   fileFilter: (_req, file, done) => { const allowed = allowedImages.has(file.mimetype); done(allowed ? null : new Error("Use PNG, JPG, WebP, or GIF images"), allowed); },
 });
-const authLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: "draft-8", legacyHeaders: false });
-const joinLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
-const heartbeatLimit = rateLimit({ windowMs: 60 * 1000, limit: 180, standardHeaders: "draft-8", legacyHeaders: false });
-const webcamLimit = rateLimit({ windowMs: 60 * 1000, limit: 1200, standardHeaders: "draft-8", legacyHeaders: false });
-const activityAuthLimit = rateLimit({ windowMs: 60 * 1000, limit: 12, standardHeaders: "draft-8", legacyHeaders: false });
+const perVisitor = { keyGenerator: (req) => ipKeyGenerator(clientIp(req)) };
+const authLimit = rateLimit({ ...perVisitor, windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: "draft-8", legacyHeaders: false });
+const joinLimit = rateLimit({ ...perVisitor, windowMs: 15 * 60 * 1000, limit: 30, standardHeaders: "draft-8", legacyHeaders: false });
+const heartbeatLimit = rateLimit({ ...perVisitor, windowMs: 60 * 1000, limit: 180, standardHeaders: "draft-8", legacyHeaders: false });
+const webcamLimit = rateLimit({ ...perVisitor, windowMs: 60 * 1000, limit: 1200, standardHeaders: "draft-8", legacyHeaders: false });
+const activityAuthLimit = rateLimit({ ...perVisitor, windowMs: 60 * 1000, limit: 12, standardHeaders: "draft-8", legacyHeaders: false });
 
 app.set("trust proxy", 1);
 app.disable("x-powered-by");
@@ -358,6 +370,13 @@ app.use(helmet({ contentSecurityPolicy: { directives: {
 app.use(express.json({ limit: "256kb", type: "application/json" }));
 app.use((_req, res, next) => { res.set("Permissions-Policy", "microphone=(self), camera=(self)"); next(); });
 app.use("/api", (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+// Webcam frames sit in the same folder but are only served through the keyed /api/webcam route.
+app.use("/uploads", (req, res, next) => {
+  let name;
+  try { name = path.basename(decodeURIComponent(req.path).replaceAll("\\", "/")); } catch { return res.status(400).end(); }
+  if (/^webcam-/i.test(name)) return res.status(404).end();
+  next();
+});
 app.use("/uploads", express.static(uploadDir, { fallthrough: false, maxAge: "1h", dotfiles: "deny" }));
 
 app.get("/api/health", async (_req, res) => { await prisma.$queryRaw`SELECT 1`; res.json({ ok: true, database: "sqlite" }); });
@@ -366,10 +385,11 @@ app.get("/api/auth/status", async (req, res) => {
   const context = await getHostContext(req);
   const csrf = parseCookies(req).zephikyu_csrf || "";
   const validCsrf = context && safeEqual(hash(csrf), context.authSession.csrfHash);
-  res.json({ needsSetup: !owner, authenticated: Boolean(context), username: context?.owner.username || null, csrfToken: validCsrf ? csrf : null });
+  res.json({ needsSetup: !owner, needsSetupCode: !owner && Boolean(setupCode), authenticated: Boolean(context), username: context?.owner.username || null, csrfToken: validCsrf ? csrf : null });
 });
 app.post("/api/auth/setup", authLimit, async (req, res) => {
   if (await prisma.owner.count()) return res.status(409).json({ error: "Host account already exists" });
+  if (setupCode && !safeEqual(String(req.body?.setupCode || ""), setupCode)) return res.status(403).json({ error: "Wrong setup code" });
   const username = cleanText(req.body?.username, "", 60);
   const password = String(req.body?.password || "");
   if (username.length < 2) return res.status(400).json({ error: "Username must be at least 2 characters" });
@@ -697,6 +717,21 @@ app.post("/api/sessions/:sessionId/reset-join", requireHost, requireCsrf, async 
   const updated = await prisma.room.findUnique({ where: { id: room.id }, include: { players: { include: { presence: true } } } });
   res.json({ ...publicRoom(updated), joinToken: nextJoinToken, overlayToken: room.overlayToken });
 });
+app.post("/api/sessions/:sessionId/reset-overlay", requireHost, requireCsrf, async (req, res) => {
+  const room = await getRoom(req, res); if (!room) return;
+  const overlayToken = token(32);
+  const updated = await prisma.room.update({ where: { id: room.id }, data: { overlayToken }, include: { players: { include: { presence: true } } } });
+  // Everything opened with the old link is cut off.
+  for (const response of clients.get(room.id) || []) response.end();
+  clients.delete(room.id);
+  for (const socket of overlayClients.get(room.id) || []) socket.close(4001, "OBS link renewed");
+  overlayClients.delete(room.id);
+  for (const player of room.players) {
+    for (const viewer of webcamViewers.get(webcamKey(room.id, player.id)) || []) viewer.close(1000, "OBS link renewed");
+  }
+  await audit(req, "room.reset_overlay", "success", room.id);
+  res.json({ ...publicRoom(updated), joinToken: updated.joinToken, overlayToken });
+});
 app.put("/api/sessions/:sessionId/placements", requireHost, requireCsrf, async (req, res) => {
   const room = await getRoom(req, res); if (!room) return;
   if (req.body?.reset === true) {
@@ -744,7 +779,7 @@ app.put("/api/sessions/:sessionId/players/:playerId", requireHost, requireCsrf, 
     nameOffsetY: req.body?.nameOffsetY === undefined ? current?.nameOffsetY ?? 0 : boundedNumber(req.body.nameOffsetY, -100, 100, 0),
     useDiscordAvatar: req.body?.useDiscordAvatar === undefined ? current?.useDiscordAvatar ?? true : Boolean(req.body.useDiscordAvatar),
   } });
-  await prisma.room.update({ where: { id: room.id }, data: { updatedAt: new Date() } }); await broadcast(room.id); res.json(player);
+  await prisma.room.update({ where: { id: room.id }, data: { updatedAt: new Date() } }); await broadcast(room.id); res.json(withoutKey(player));
 });
 
 async function hostImageGuard(req, res, next) {
@@ -761,7 +796,7 @@ async function saveImages(req, res) {
   const previous = req.player;
   const player = await prisma.player.update({ where: { id: previous.id }, data });
   if (idle) removeUploadedFile(previous.idleImage); if (talking) removeUploadedFile(previous.talkingImage);
-  await prisma.room.update({ where: { id: req.room.id }, data: { updatedAt: new Date() } }); await broadcast(req.room.id); res.json(player);
+  await prisma.room.update({ where: { id: req.room.id }, data: { updatedAt: new Date() } }); await broadcast(req.room.id); res.json(withoutKey(player));
 }
 app.post("/api/sessions/:sessionId/players/:playerId/images", requireHost, requireCsrf, hostImageGuard, upload.fields([{ name: "idle", maxCount: 1 }, { name: "talking", maxCount: 1 }]), saveImages);
 app.delete("/api/sessions/:sessionId", requireHost, requireCsrf, async (req, res) => {
@@ -804,9 +839,10 @@ app.post("/api/join/:sessionId/:joinToken", joinLimit, async (req, res) => {
   const existingPlayer = room.players.find((player) => player.id === (requestedId || cookiePlayerId));
   if (existingPlayer?.joinKey && cookiePlayerId === existingPlayer.id && safeEqual(cookieKey, existingPlayer.joinKey)) {
     setCookie(res, guestCookieName(room.id), `${existingPlayer.id}.${existingPlayer.joinKey}`, guestCookieMaxAge, cookieSecure(req), true);
-    return res.json({ playerId: existingPlayer.id, sessionName: room.name, player: existingPlayer });
+    return res.json({ playerId: existingPlayer.id, sessionName: room.name, player: withoutKey(existingPlayer) });
   }
   if (req.body?.resumeOnly === true) return res.status(401).json({ error: "No saved player setup found" });
+  if (room.players.length >= maxPlayersPerRoom) return res.status(409).json({ error: "This room is full. Ask the host to remove old players." });
   const player = await prisma.player.create({ data: {
     id: token(8), roomId: room.id, name: cleanText(req.body?.name, "Player", 60), accent: /^#[0-9a-f]{6}$/i.test(req.body?.accent) ? req.body.accent : "#d0193c",
     pinned: false, joinKey: token(24), mediaMode: req.body?.mediaMode === "webcam" ? "webcam" : "png", speakingAnimation: speakingAnimation(req.body?.speakingAnimation), nameFont: nameFont(req.body?.nameFont),
@@ -814,7 +850,7 @@ app.post("/api/join/:sessionId/:joinToken", joinLimit, async (req, res) => {
   } });
   await prisma.room.update({ where: { id: room.id }, data: { updatedAt: new Date() } }); await audit(req, "guest.join", "success", room.id, "guest"); await broadcast(room.id);
   setCookie(res, guestCookieName(room.id), `${player.id}.${player.joinKey}`, guestCookieMaxAge, cookieSecure(req), true);
-  res.status(201).json({ playerId: player.id, sessionName: room.name, player });
+  res.status(201).json({ playerId: player.id, sessionName: room.name, player: withoutKey(player) });
 });
 async function guestGuard(req, res, next) {
   const room = await getRoom(req, res); if (!room) return;
@@ -832,7 +868,7 @@ app.put("/api/join/:sessionId/:joinToken/:playerId/name-style", guestGuard, asyn
   } });
   await prisma.room.update({ where: { id: req.room.id }, data: { updatedAt: new Date() } });
   await broadcast(req.room.id);
-  res.json(player);
+  res.json(withoutKey(player));
 });
 app.post("/api/join/:sessionId/:joinToken/:playerId/heartbeat", heartbeatLimit, guestGuard, async (req, res) => {
   await prisma.presence.upsert({ where: { playerId: req.player.id }, create: { playerId: req.player.id, present: true, speaking: Boolean(req.body?.speaking), muted: Boolean(req.body?.muted), source: "browser" }, update: { present: true, speaking: Boolean(req.body?.speaking), muted: Boolean(req.body?.muted), source: "browser", lastSeen: new Date() } });
@@ -916,12 +952,19 @@ app.use((error, req, res, _next) => {
 });
 
 await importLegacyState();
+const trimAudit = () => prisma.auditEvent.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - auditDays * 86_400_000) } } }).catch((error) => console.error("Audit cleanup failed", error));
+await trimAudit();
+setInterval(trimAudit, 86_400_000).unref();
 const server = app.listen(port, host, () => console.log(`Zephikyu PNGCalls is ready at http://${host}:${port}`));
 const webcamSockets = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
 const overlayStateSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 const guestPresenceSockets = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
 const discordCompanionSockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 const discordActivitySockets = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
+// Without an error listener, one bad or oversized message would stop the whole server.
+for (const socketServer of [webcamSockets, overlayStateSockets, guestPresenceSockets, discordCompanionSockets, discordActivitySockets]) {
+  socketServer.on("connection", (socket) => socket.on("error", () => socket.terminate()));
+}
 const socketKeepAlive = setInterval(() => {
   for (const socketServer of [overlayStateSockets, guestPresenceSockets, discordCompanionSockets, discordActivitySockets]) {
     for (const socket of socketServer.clients) if (socket.readyState === WebSocket.OPEN) socket.ping();
@@ -1108,9 +1151,12 @@ discordActivitySockets.on("connection", (socket, context) => {
 });
 
 server.on("upgrade", async (request, socket, head) => {
+  socket.on("error", () => socket.destroy());
   try {
     const parts = new URL(request.url, "http://localhost").pathname.split("/").filter(Boolean).map(decodeURIComponent);
     if (parts.length === 2 && parts[0] === "ws" && parts[1] === "discord") {
+      // The companion proves itself after connecting, so limit how many can be waiting.
+      if (discordCompanionSockets.clients.size >= 50) return socket.destroy();
       return discordCompanionSockets.handleUpgrade(request, socket, head, (client) => discordCompanionSockets.emit("connection", client));
     }
     if (parts.length === 4 && parts[0] === "ws" && parts[1] === "activity") {

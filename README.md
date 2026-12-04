@@ -108,6 +108,17 @@ Microphone and webcam permission require HTTPS unless the site is running on loc
 
 Set `PUBLIC_URL` in `compose.yaml` to the HTTPS address that players and OBS can reach.
 
+### Settings for a hosted server
+
+| Variable | Purpose |
+| --- | --- |
+| `PUBLIC_URL` | The HTTPS address players and OBS use. |
+| `CREDENTIALS_KEY` | A long random value that encrypts the saved Discord secrets. |
+| `SETUP_CODE` | Needed to create the first host account, so nobody else can claim a new install. |
+| `CLIENT_IP_HEADER` | `cf-connecting-ip` behind Cloudflare, so login limits count each visitor separately. Leave empty if the server can be reached without that proxy. |
+
+Keep `/app/data` and `/app/uploads` on persistent volumes.
+
 ## How speaking detection works
 
 The join page uses the browser Web Audio API to calculate microphone loudness on the player's device. It sends a small heartbeat containing only the participant ID and whether that participant is speaking. The overlay receives updates through Server-Sent Events.

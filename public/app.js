@@ -472,7 +472,7 @@ function studioDeskMarkup() {
   </div>`;
 }
 
-function renderAuth(needsSetup) {
+function renderAuth(needsSetup, needsSetupCode = false) {
   stopDashboardLive();
   app.innerHTML = `<main class="auth-page">
     <section class="auth-crest"><img class="auth-banner" src="/assets/team-banner.png" alt="Zephikyu's favorite team" /><div class="auth-banner-copy"><div class="eyebrow">Zephikyu PNGCalls</div><h1>Enter the night.</h1><p>Your private avatar and camera room for every stream and every game.</p></div></section>
@@ -482,6 +482,7 @@ function renderAuth(needsSetup) {
       <form id="auth-form" class="stack">
         <div class="field"><label>Username</label><input class="input" name="username" required minlength="2" autocomplete="username" /></div>
         <div class="field"><label>Password</label><input class="input" name="password" type="password" required minlength="12" autocomplete="${needsSetup ? "new-password" : "current-password"}" /></div>
+        ${needsSetupCode ? `<div class="field"><label>Setup code</label><input class="input" name="setupCode" type="password" required autocomplete="off" /></div>` : ""}
         <button class="btn primary" type="submit">${needsSetup ? "Create host account" : "Sign in"}</button>
         <p id="auth-error" class="form-error" role="alert"></p>
       </form>
@@ -493,7 +494,7 @@ function renderAuth(needsSetup) {
     const button = event.submitter;
     button.disabled = true;
     try {
-      const result = await api(`/api/auth/${needsSetup ? "setup" : "login"}`, { method: "POST", body: JSON.stringify({ username: form.get("username"), password: form.get("password") }) });
+      const result = await api(`/api/auth/${needsSetup ? "setup" : "login"}`, { method: "POST", body: JSON.stringify({ username: form.get("username"), password: form.get("password"), setupCode: form.get("setupCode") || undefined }) });
       csrfToken = result.csrfToken;
       await initializeHost();
       refreshTutorialHelper();
@@ -1063,6 +1064,7 @@ function renderDashboard() {
             <div class="card-head"><div><h2>OBS browser source</h2><p class="subtle">Keep this different link private.</p></div></div>
             <div class="copy-field"><input class="input mono" value="${escapeHtml(overlayUrl)}" readonly /><button id="copy-overlay" class="btn">Copy</button></div>
             <p class="hint">Recommended size: 1920 × 1080. The background is transparent in OBS.</p>
+            <button id="reset-overlay" class="btn compact" type="button">New OBS link</button>
             <div class="divider"></div>
             <div class="field"><label>Automatic layout</label><select id="layout" class="input">${customArrangement ? `<option value="" selected disabled>Custom arrangement</option>` : ""}<option value="row" ${!customArrangement && session.layout === "row" ? "selected" : ""}>Horizontal row</option><option value="arc" ${!customArrangement && session.layout === "arc" ? "selected" : ""}>Soft arc</option><option value="stack" ${!customArrangement && session.layout === "stack" ? "selected" : ""}>Vertical stack</option></select><span class="hint">Choosing one clears the custom arrangement and updates the OBS source.</span></div>
           </section>
@@ -1108,6 +1110,21 @@ function renderDashboard() {
   document.querySelector("#copy-join-room").onclick = copyJoin;
   document.querySelector("#copy-join-room-2").onclick = copyJoin;
   document.querySelector("#copy-overlay").onclick = () => navigator.clipboard.writeText(overlayUrl).then(() => toast("OBS link copied"));
+  document.querySelector("#reset-overlay").onclick = async (event) => {
+    if (!confirm("Create a new OBS link? The old one stops working, so you must paste the new link into OBS.")) return;
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      stopDashboardLive();
+      session = await api(`/api/sessions/${session.id}/reset-overlay`, { method: "POST" });
+      toast("New OBS link ready. Update your OBS browser source.");
+      renderDashboard();
+    } catch (error) {
+      button.disabled = false;
+      toast(error.message);
+    }
+    startDashboardLive();
+  };
   bindPlacementEditor();
   const presetSelect = document.querySelector("#layout-preset-select");
   const selectedPresetId = () => Number.parseInt(presetSelect?.value || "", 10);
@@ -1324,7 +1341,7 @@ async function initializeHost() {
   const auth = await api("/api/auth/status");
   csrfToken = auth.csrfToken;
   if (!auth.authenticated) {
-    renderAuth(auth.needsSetup);
+    renderAuth(auth.needsSetup, auth.needsSetupCode);
     return;
   }
   const rooms = await api("/api/sessions");
