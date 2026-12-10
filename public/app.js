@@ -305,7 +305,7 @@ async function api(url, options = {}) {
   });
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
-    const error = new Error(body.error || `Request failed (${response.status})`);
+    const error = new Error(body.error || (response.status === 429 ? "Too many attempts. Wait a few minutes, then try again." : `Request failed (${response.status})`));
     error.status = response.status;
     throw error;
   }
@@ -315,9 +315,25 @@ async function api(url, options = {}) {
 function toast(message) {
   const node = document.createElement("div");
   node.className = "toast";
+  node.setAttribute("role", "status");
   node.textContent = message;
   document.body.append(node);
-  setTimeout(() => node.remove(), 1800);
+  setTimeout(() => node.remove(), 3600);
+}
+
+async function copyField(input, message) {
+  try {
+    await navigator.clipboard.writeText(input.value);
+    toast(message);
+  } catch {
+    if (input.getClientRects().length) {
+      input.focus();
+      input.select();
+      toast("The link is selected. Copy it using your browser or keyboard.");
+    } else {
+      prompt("Copy this link", input.value);
+    }
+  }
 }
 
 const tutorialImage = "/assets/tutorial-zeph.gif";
@@ -326,14 +342,11 @@ const tutorialOnboardingKey = "pngcalls.tutorialOnboardingComplete";
 function tutorialSteps() {
   if (isJoin && document.querySelector("#join-form")) return [
     ["input[name='name']", "Enter your display name. PNGCalls remembers it and the other setup choices on this device."],
-    ["#name-font", "Choose from the expanded font collection. Your selection is used in the room and OBS and is remembered."],
-    ["#join-name-position", "Place your name on, below, above, or beside your avatar, or hide it completely. The host can still fine tune it later."],
-    ["#media-mode", "Choose PNG images or Webcam. Selecting Webcam hides the PNG uploads and opens the camera setup."],
-    ["#png-fields", "Choose separate idle and talking images. Both are fitted into the same frame, preloaded, and crossfade smoothly when you speak."],
-    ["#find-microphones", "Find microphones, then choose the exact input PNGCalls should use. Your choice is remembered on this device."],
+    ["#media-mode", "Choose an image avatar or webcam. Webcam mode opens camera setup."],
+    ["#png-fields", "Choose an avatar image. Add a second image if you want your avatar to change when you speak."],
+    [".microphone-options summary", "Use your system microphone or open this section to choose another input."],
     ["#find-cameras", "Find cameras lists every detected source. If one is busy, choose a different camera from the list."],
-    ["input[name='accent']", "Pick the accent used for your speaking outline, camera border, and glow."],
-    ["#animate-speaking", "Turn on a speaking animation, then choose the style beside it."],
+    [".appearance-options summary", "Open these options to change your name style, speaking accent or animation."],
     ["#join-form button[type='submit']", "Join when everything looks right. PNGCalls keeps this player profile, including uploaded images, so it can be restored on a future invitation from this browser."],
   ];
   if (isJoin) return [
@@ -346,7 +359,7 @@ function tutorialSteps() {
   ];
   if (document.querySelector("#auth-form")) return [];
   if (document.querySelector("#create-form")) return [
-    ["#create-form input[name='name']", "Give the room a name that you will recognize in the host dashboard."],
+    ["#room-name", "Give the room a name that you will recognize in the host dashboard."],
     ["#create-form button[type='submit']", "Create the room to receive separate player invitation and OBS overlay links."],
   ];
   return [
@@ -397,33 +410,31 @@ function startTutorial() {
 function mountTutorialHelper() {
   if (isOverlay || document.querySelector(".tutorial-helper")) return;
   if (!app.children.length) { setTimeout(mountTutorialHelper, 400); return; }
+  if (document.querySelector("#auth-form")) return;
   const helper = document.createElement("aside");
   helper.className = "tutorial-helper";
-  const helperCopy = document.querySelector("#auth-form") ? "You are not allowed here you secondhand scoobydoo shoe." : "Need help? Press me.";
-  helper.innerHTML = `<button type="button" aria-label="Open PNGCalls tutorial"><span class="tutorial-balloon">${helperCopy}</span><img src="${tutorialImage}" alt="Zeph tutorial helper" /></button>`;
+  helper.innerHTML = `<button type="button" aria-label="Open PNGCalls tutorial"><span class="tutorial-balloon">Guided tour</span><img src="${tutorialImage}" alt="" /></button>`;
   document.body.append(helper);
-  if (document.querySelector("#auth-form")) {
-    helper.querySelector("button").setAttribute("aria-label", "Zeph guards the host login");
-    return;
-  }
   helper.querySelector("button").onclick = startTutorial;
   const previousTutorial = localStorage.getItem("pngcalls.tutorialRevision");
   if (localStorage.getItem(tutorialOnboardingKey) === "true" || previousTutorial) {
     if (previousTutorial && localStorage.getItem(tutorialOnboardingKey) !== "true") localStorage.setItem(tutorialOnboardingKey, "true");
     return;
   }
-  const prompt = document.createElement("div");
+  const prompt = document.createElement("dialog");
   prompt.className = "tutorial-prompt";
-  const authPage = Boolean(document.querySelector("#auth-form"));
-  prompt.innerHTML = `<section class="tutorial-prompt-card" role="dialog" aria-modal="true" aria-labelledby="tutorial-title"><img src="${tutorialImage}" alt="" /><div><div class="eyebrow">${authPage ? "Host territory" : "Welcome to PNGCalls"}</div><h2 id="tutorial-title">${authPage ? "Wrong door." : "Is this your first time here?"}</h2><p>${authPage ? "You are not allowed here you secondhand scoobydoo shoe." : "Zeph can show you where everything is."}</p><div class="actions"><button class="btn primary tutorial-yes" type="button">${authPage ? "I am the host" : "Yes, show me"}</button><button class="btn ghost tutorial-no" type="button">${authPage ? "Back away" : "No, thanks"}</button></div></div></section>`;
+  prompt.setAttribute("aria-labelledby", "tutorial-title");
+  prompt.innerHTML = `<section class="tutorial-prompt-card"><img src="${tutorialImage}" alt="" /><div><h2 id="tutorial-title">Take a quick tour</h2><p>Zeph can show you the controls on this screen.</p><div class="actions"><button class="btn primary tutorial-yes" type="button" autofocus>Show me</button><button class="btn ghost tutorial-no" type="button">No, thanks</button></div></div></section>`;
   document.body.append(prompt);
-  const rememberOnboarding = () => {
+  prompt.addEventListener("close", () => {
+    prompt.remove();
     localStorage.setItem(tutorialOnboardingKey, "true");
     localStorage.setItem("pngcalls.tutorialRevision", tutorialRevision);
-  };
-  prompt.querySelector(".tutorial-yes").onclick = () => { prompt.remove(); rememberOnboarding(); startTutorial(); };
-  prompt.querySelector(".tutorial-no").onclick = () => { prompt.remove(); rememberOnboarding(); };
-  prompt.querySelector(".tutorial-yes").focus();
+    if (prompt.returnValue === "tour") startTutorial();
+  }, { once: true });
+  prompt.querySelector(".tutorial-yes").onclick = () => prompt.close("tour");
+  prompt.querySelector(".tutorial-no").onclick = () => prompt.close();
+  prompt.showModal();
 }
 
 function refreshTutorialHelper() {
@@ -433,7 +444,7 @@ function refreshTutorialHelper() {
 }
 
 function brandMarkup() {
-  return `<div class="brand"><img class="brand-gif" src="/assets/zeph.gif" alt="Zephikyu" /><span>Zephikyu <i>PNGCalls</i></span></div>`;
+  return `<div class="brand"><img class="brand-gif" src="/assets/zeph-still.png" alt="" /><span>Zephikyu <i>PNGCalls</i></span></div>`;
 }
 
 function studioShelfMarkup(extraClass = "") {
@@ -475,23 +486,26 @@ function studioDeskMarkup() {
 function renderAuth(needsSetup, needsSetupCode = false) {
   stopDashboardLive();
   app.innerHTML = `<main class="auth-page">
-    <section class="auth-crest"><img class="auth-banner" src="/assets/team-banner.png" alt="Zephikyu's favorite team" /><div class="auth-banner-copy"><div class="eyebrow">Zephikyu PNGCalls</div><h1>Enter the night.</h1><p>Your private avatar and camera room for every stream and every game.</p></div></section>
+    <section class="auth-crest"><img class="auth-banner" src="/assets/team-banner.png" alt="Zephikyu's favorite team" /><div class="auth-banner-copy"><h1>Put your party on stream</h1><p>Private PNG avatars and camera tiles for OBS.</p></div></section>
     <section class="auth-panel">
       ${brandMarkup()}
-      <div><div class="eyebrow">${needsSetup ? "First-time setup" : "Host access"}</div><h2>${needsSetup ? "Create the host account" : "Welcome back"}</h2><p class="subtle">Players use invite links and never need an account.</p></div>
+      <div><h2>${needsSetup ? "Create the host account" : "Host sign-in"}</h2><p class="subtle">Players join with an invite link.</p></div>
       <form id="auth-form" class="stack">
-        <div class="field"><label>Username</label><input class="input" name="username" required minlength="2" autocomplete="username" /></div>
-        <div class="field"><label>Password</label><input class="input" name="password" type="password" required minlength="12" autocomplete="${needsSetup ? "new-password" : "current-password"}" /></div>
-        ${needsSetupCode ? `<div class="field"><label>Setup code</label><input class="input" name="setupCode" type="password" required autocomplete="off" /></div>` : ""}
+        <div class="field"><label for="auth-username">Username</label><input id="auth-username" class="input" name="username" required minlength="2" autocomplete="username" /></div>
+        <div class="field"><label for="auth-password">Password</label><input id="auth-password" class="input" name="password" type="password" required minlength="12" autocomplete="${needsSetup ? "new-password" : "current-password"}" /></div>
+        ${needsSetupCode ? `<div class="field"><label for="auth-setupCode">Setup code</label><input id="auth-setupCode" class="input" name="setupCode" type="password" required autocomplete="off" /></div>` : ""}
         <button class="btn primary" type="submit">${needsSetup ? "Create host account" : "Sign in"}</button>
         <p id="auth-error" class="form-error" role="alert"></p>
       </form>
     </section>
   </main>`;
-  document.querySelector("#auth-form").onsubmit = async (event) => {
+  const authForm = document.querySelector("#auth-form");
+  authForm.onsubmit = async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const button = event.submitter;
+    const errorMessage = document.querySelector("#auth-error");
+    errorMessage.textContent = "";
     button.disabled = true;
     try {
       const result = await api(`/api/auth/${needsSetup ? "setup" : "login"}`, { method: "POST", body: JSON.stringify({ username: form.get("username"), password: form.get("password"), setupCode: form.get("setupCode") || undefined }) });
@@ -499,7 +513,7 @@ function renderAuth(needsSetup, needsSetupCode = false) {
       await initializeHost();
       refreshTutorialHelper();
     } catch (error) {
-      document.querySelector("#auth-error").textContent = error.message;
+      errorMessage.textContent = error.message;
       button.disabled = false;
     }
   };
@@ -509,18 +523,18 @@ function renderWelcome() {
   stopDashboardLive();
   app.innerHTML = `<main class="welcome">
     <section class="welcome-copy">
-      <div class="eyebrow">Zephikyu · Self-hosted · OBS ready</div>
-      <h1>Awaken your crew<span class="slash">.</span></h1>
-      <p>Give every player a speaking-aware avatar or webcam without game mods. Invite links work on their own, and Discord connection is optional.</p>
+      ${brandMarkup()}
+      <h1>Create your first room</h1>
+      <p>Give each player a speaking-aware PNG avatar or webcam tile in OBS.</p>
       ${studioDeskMarkup()}
     </section>
     <section class="welcome-panel">
-      <div class="eyebrow">New overlay</div>
-      <h2>Make a room for your crew.</h2>
+      <h2>Room details</h2>
       <form id="create-form" class="field">
         <label for="room-name">Overlay name</label>
-        <input id="room-name" class="input" value="The Crimson Room" maxlength="80" />
-        <button class="btn" type="submit">Create private overlay</button>
+        <input id="room-name" class="input" value="The Crimson Room" maxlength="80" required />
+        <button class="btn primary" type="submit">Create room</button>
+        <p id="create-error" class="form-error" role="alert"></p>
       </form>
       <div class="steps">
         <div class="step"><span class="mono">01</span><span>Share one browser join link with the players.</span></div>
@@ -531,10 +545,19 @@ function renderWelcome() {
   </main>`;
   document.querySelector("#create-form").addEventListener("submit", async (event) => {
     event.preventDefault();
-    const result = await api("/api/sessions", { method: "POST", body: JSON.stringify({ name: document.querySelector("#room-name").value }) });
-    localStorage.setItem("pngcalls.sessionId", result.sessionId);
-    sessionId = result.sessionId;
-    await loadDashboard();
+    const button = event.submitter;
+    const errorMessage = document.querySelector("#create-error");
+    errorMessage.textContent = "";
+    button.disabled = true;
+    try {
+      const result = await api("/api/sessions", { method: "POST", body: JSON.stringify({ name: document.querySelector("#room-name").value }) });
+      localStorage.setItem("pngcalls.sessionId", result.sessionId);
+      sessionId = result.sessionId;
+      await loadDashboard();
+    } catch (error) {
+      errorMessage.textContent = sessionId ? "Room created. Reload this page to open it." : error.message;
+      button.disabled = Boolean(sessionId);
+    }
   });
 }
 
@@ -1042,27 +1065,27 @@ function renderDashboard() {
   app.innerHTML = `<div class="shell">
     <aside class="rail">
       ${brandMarkup()}
-      <nav class="nav" aria-label="Dashboard"><button class="nav-item ${activeView === "overlay" ? "active" : ""}" data-view="overlay">◫ Overlay</button><button class="nav-item ${activeView === "players" ? "active" : ""}" data-view="players">⌁ Player room</button><button class="nav-item ${activeView === "settings" ? "active" : ""}" data-view="settings">⚙ Settings</button></nav>
+      <nav class="nav" aria-label="Dashboard">${[["overlay", "Overlay"], ["players", "Player room"], ["settings", "Settings"]].map(([view, label]) => `<button class="nav-item ${activeView === view ? "active" : ""}" data-view="${view}"${activeView === view ? ' aria-current="page"' : ""}>${label}</button>`).join("")}</nav>
       ${studioShelfMarkup()}
       <div class="rail-note"><div id="rail-status" class="status-line"><span class="dot ${session.onlineCount ? "live" : ""}"></span>${session.onlineCount ? `${session.onlineCount} connected` : "Waiting for players"}</div>${session.companion?.online ? `Discord companion connected${session.companion.channelName ? ` to ${escapeHtml(session.companion.channelName)}` : ""}.` : "Invite links work alone. Discord is optional."}</div>
     </aside>
     <main class="main">
       <header class="topbar">
-        <div><div class="eyebrow">Overlay workspace</div><h1>${escapeHtml(session.name)}</h1></div>
+        <div><div class="eyebrow">OBS workspace</div><h1>${escapeHtml(session.name)}</h1></div>
         <div class="actions"><button id="copy-join" class="btn ghost">Copy player link</button><button class="btn ghost danger" type="button" data-reset-player-link>Reset player link</button><button id="add-player" class="btn primary">Add manually</button></div>
       </header>
       <section class="view-panel ${activeView === "overlay" ? "active" : ""}" data-panel="overlay"><div class="grid">
         <section class="card">
-          <div class="card-head"><div><h2>Live preview</h2><p class="subtle">This now follows the same live feed as OBS.</p></div><span id="live-count-badge" class="badge ${session.onlineCount ? "live" : ""}">${session.onlineCount ? `${session.onlineCount} ONLINE` : "PREVIEW"}</span></div>
-          <div class="placement-toolbar"><button id="edit-placement" class="btn ${placementEditing ? "primary" : "ghost"}" type="button">${placementEditing ? "Done arranging" : "Arrange players"}</button>${placementEditing ? `<button id="expand-placement" class="btn ghost" type="button">Open 1920 × 1080 editor</button>` : ""}<button id="reset-placement" class="btn ghost" type="button" ${customArrangement ? "" : "hidden"}>Reset arrangement</button><span>${placementEditing ? "Drag players to move them. Select one and use the size controls." : "Positions are shared with the OBS browser source."}</span></div>
-          <div class="layout-presets"><div class="field"><label for="layout-preset-name">Save this setup</label><input id="layout-preset-name" class="input" maxlength="60" placeholder="For example: Friday stream" /></div><button id="save-layout-preset" class="btn ghost" type="button" ${players.length ? "" : "disabled"}>Save layout</button><div class="field"><label for="layout-preset-select">Load a setup</label><select id="layout-preset-select" class="input"><option value="">Choose a saved layout</option>${savedLayouts.map((preset) => `<option value="${preset.id}">${escapeHtml(preset.name)}${preset.playerNames?.length ? ` (${escapeHtml(preset.playerNames.join(", "))})` : ""}</option>`).join("")}</select></div><button id="load-layout-preset" class="btn primary" type="button" ${savedLayouts.length ? "" : "disabled"}>Load</button><button id="delete-layout-preset" class="btn ghost danger" type="button" ${savedLayouts.length ? "" : "disabled"}>Delete</button></div>
-          ${placementEditing && visiblePlayers.length ? `<div class="placement-controls"><strong id="selected-placement-name">Arrange player</strong><div class="placement-control-row"><span>Avatar size</span><button id="placement-smaller" class="btn compact" type="button" aria-label="Make selected player smaller">Smaller</button><input id="placement-size" type="range" min="0.4" max="2.5" step="0.05" value="1" aria-label="Selected player size" /><output id="placement-size-output">100%</output><button id="placement-larger" class="btn compact" type="button" aria-label="Make selected player larger">Larger</button></div><div class="placement-control-row"><span>Name size</span><button id="name-smaller" class="btn compact" type="button" aria-label="Make selected name smaller">Smaller</button><input id="name-size" type="range" min="0.5" max="3" step="0.05" value="1" aria-label="Selected name size" /><output id="name-size-output">100%</output><button id="name-larger" class="btn compact" type="button" aria-label="Make selected name larger">Larger</button></div><div class="placement-name-position"><label for="name-position">Name position</label><select id="name-position" class="input">${namePositionOptions()}</select></div><div id="idle-appearance-row" class="placement-name-position"><label for="idle-appearance">Idle appearance</label><select id="idle-appearance" class="input"><option value="faded">Transparent while idle</option><option value="solid">Fully visible while idle</option></select></div><label class="placement-snap"><input id="placement-snap" type="checkbox" ${placementSnapEnabled ? "checked" : ""} /><span>Snap to other players and the canvas center</span></label><p>Select a PNGTuber to edit its idle appearance. Choose a name position, then drag the label for fine adjustment.</p></div>` : ""}
+          <div class="card-head"><div><h2>Live preview</h2><p class="subtle">The same player feed used by your OBS browser source</p></div><span id="live-count-badge" class="badge ${session.onlineCount ? "live" : ""}">${session.onlineCount ? `${session.onlineCount} ONLINE` : "PREVIEW"}</span></div>
           <div id="live-preview" class="preview ${escapeHtml(session.background)} ${escapeHtml(session.layout)} ${customArrangement ? "custom-layout" : "automatic-layout"} ${placementEditing ? "placement-editing" : ""}">${placementEditing ? `<div id="snap-guide-x" class="snap-guide vertical" hidden></div><div id="snap-guide-y" class="snap-guide horizontal" hidden></div>` : ""}${visiblePlayers.length ? displayPlayers.map(avatarMarkup).join("") : `<div class="empty">${players.length ? "All connected players are hidden. Use the Players list to show someone." : "Share the player link to fill this room."}</div>`}</div>
+          <div class="placement-toolbar"><button id="edit-placement" class="btn ${placementEditing ? "primary" : "ghost"}" type="button">${placementEditing ? "Done arranging" : "Arrange players"}</button>${placementEditing ? `<button id="expand-placement" class="btn ghost" type="button">Open 1920 × 1080 editor</button>` : ""}<button id="reset-placement" class="btn ghost" type="button" ${customArrangement ? "" : "hidden"}>Reset arrangement</button><span>${placementEditing ? "Drag players to move them. Select one and use the size controls." : "Positions are shared with the OBS browser source."}</span></div>
+          <div class="layout-presets"><div class="field"><label for="layout-preset-name">Save this setup</label><input id="layout-preset-name" class="input" maxlength="60" placeholder="For example: Friday stream" /></div><button id="save-layout-preset" class="btn ghost" type="button" ${players.length ? "" : "disabled"}>Save layout</button><div class="field"><label for="layout-preset-select">Load a setup</label><select id="layout-preset-select" class="input"><option value="">Choose a saved layout</option>${savedLayouts.map((preset) => `<option value="${preset.id}">${escapeHtml(preset.name)}${preset.playerNames?.length ? ` (${escapeHtml(preset.playerNames.join(", "))})` : ""}</option>`).join("")}</select></div><button id="load-layout-preset" class="btn ghost" type="button" ${savedLayouts.length ? "" : "disabled"}>Load</button><button id="delete-layout-preset" class="btn ghost danger" type="button" ${savedLayouts.length ? "" : "disabled"}>Delete</button></div>
+          ${placementEditing && visiblePlayers.length ? `<div class="placement-controls"><strong id="selected-placement-name">Arrange player</strong><div class="placement-control-row"><span>Avatar size</span><button id="placement-smaller" class="btn compact" type="button" aria-label="Make selected player smaller">Smaller</button><input id="placement-size" type="range" min="0.4" max="2.5" step="0.05" value="1" aria-label="Selected player size" /><output id="placement-size-output">100%</output><button id="placement-larger" class="btn compact" type="button" aria-label="Make selected player larger">Larger</button></div><div class="placement-control-row"><span>Name size</span><button id="name-smaller" class="btn compact" type="button" aria-label="Make selected name smaller">Smaller</button><input id="name-size" type="range" min="0.5" max="3" step="0.05" value="1" aria-label="Selected name size" /><output id="name-size-output">100%</output><button id="name-larger" class="btn compact" type="button" aria-label="Make selected name larger">Larger</button></div><div class="placement-name-position"><label for="name-position">Name position</label><select id="name-position" class="input">${namePositionOptions()}</select></div><div id="idle-appearance-row" class="placement-name-position"><label for="idle-appearance">Idle appearance</label><select id="idle-appearance" class="input"><option value="faded">Transparent while idle</option><option value="solid">Fully visible while idle</option></select></div><label class="placement-snap"><input id="placement-snap" type="checkbox" ${placementSnapEnabled ? "checked" : ""} /><span>Snap to other players and the canvas center</span></label><p>Select a PNGTuber to edit its idle appearance. Choose a name position, then drag the label for fine adjustment.</p></div>` : ""}
           <div class="game-strip"><span>Works with</span><strong>R.E.P.O.</strong><strong>PEAK</strong><strong>Meccha Chameleon</strong><strong>Any game</strong></div>
         </section>
         <div class="stack">
           <section class="card">
-            <div class="card-head"><div><h2>Players</h2><p class="subtle">Choose whether each connected player appears in the overlay.</p></div><span class="badge">${visiblePlayers.length} SHOWN</span></div>
+            <div class="card-head"><div><h2>Players</h2><p class="subtle">Choose who appears in the overlay</p></div><span class="badge">${visiblePlayers.length} SHOWN</span></div>
             <div class="player-list">${players.length ? players.map((player) => `<div class="player-row ${player.overlayVisible === false ? "player-row-hidden" : ""}">
               <div class="player-meta"><div class="player-name">${escapeHtml(player.name)}</div><div class="player-id">${player.mediaMode === "webcam" ? "Webcam and microphone" : player.source === "browser" ? "PNG and microphone" : player.source === "discord" ? "Discord call" : "Manual PNG"}</div></div>
               <div class="row-actions">${playerVisibilityButton(player)}<button class="icon-btn mic ${player.speaking ? "talking" : ""}" data-id="${escapeHtml(player.id)}" title="Test talking">◉</button><button class="icon-btn edit" data-id="${escapeHtml(player.id)}" title="Edit player">✎</button></div>
@@ -1070,15 +1093,15 @@ function renderDashboard() {
           </section>
           <section class="card">
             <div class="card-head"><div><h2>Player join link</h2><p class="subtle">Send this to everyone who should appear.</p></div></div>
-            <div class="copy-field"><input class="input mono" value="${escapeHtml(joinUrl)}" readonly /><button id="copy-join-2" class="btn">Copy</button></div>
+            <div class="copy-field"><input id="overlay-invite-url" class="input mono" aria-label="Player invitation URL" value="${escapeHtml(joinUrl)}" readonly /><button id="copy-join-2" class="btn" aria-label="Copy player link">Copy</button></div>
             <p class="hint">Players keep this page open while playing. PNG mode sends speaking status only. Webcam mode also sends camera frames to this server.</p>
             <button class="btn ghost danger reset-link-button" type="button" data-reset-player-link>Reset player link for a new stream</button>
             <p class="hint">This removes invited guests and makes their old link stop working. Your OBS browser-source link stays unchanged.</p>
           </section>
           <section class="card">
             <div class="card-head"><div><h2>OBS browser source</h2><p class="subtle">Keep this different link private.</p></div></div>
-            <div class="copy-field"><input class="input mono" value="${escapeHtml(overlayUrl)}" readonly /><button id="copy-overlay" class="btn">Copy</button></div>
-            <p class="hint">Recommended size: 1920 × 1080. The background is transparent in OBS.</p>
+            <div class="copy-field"><input id="obs-source-url" class="input mono" aria-label="OBS browser source URL" value="${escapeHtml(overlayUrl)}" readonly /><button id="copy-overlay" class="btn" aria-label="Copy OBS browser source link">Copy</button></div>
+            <p class="hint">In OBS, add a Browser source, paste this URL, and set it to 1920 × 1080 or your scene size. The source background is transparent.</p>
             <button id="reset-overlay" class="btn compact" type="button">New OBS link</button>
             <div class="divider"></div>
             <div class="field"><label>Automatic layout</label><select id="layout" class="input">${customArrangement ? `<option value="" selected disabled>Custom arrangement</option>` : ""}<option value="row" ${!customArrangement && session.layout === "row" ? "selected" : ""}>Horizontal row</option><option value="arc" ${!customArrangement && session.layout === "arc" ? "selected" : ""}>Soft arc</option><option value="stack" ${!customArrangement && session.layout === "stack" ? "selected" : ""}>Vertical stack</option></select><span class="hint">Choosing one clears the custom arrangement and updates the OBS source.</span></div>
@@ -1088,7 +1111,7 @@ function renderDashboard() {
       <section class="view-panel ${activeView === "players" ? "active" : ""}" data-panel="players">
         <div class="section-heading"><div><div class="eyebrow">Open invitation</div><h2>Player room</h2></div><button id="copy-join-room" class="btn primary">Copy invite link</button></div>
         <div class="room-callout"><div><span class="room-number">${session.onlineCount}</span><span>online now</span></div><p>Guests do not create accounts. They open your private link, choose PNG or webcam mode, and grant the required browser permissions.</p><button class="btn danger" type="button" data-reset-player-link>Reset player link for a new stream</button></div>
-        <section class="card"><div class="card-head"><div><h2>Invitation link</h2><p class="subtle">Anyone with this link can join this overlay.</p></div></div><div class="copy-field"><input class="input mono" value="${escapeHtml(joinUrl)}" readonly /><button id="copy-join-room-2" class="btn">Copy</button></div></section>
+        <section class="card"><div class="card-head"><div><h2>Invitation link</h2><p class="subtle">Anyone with this link can join this overlay.</p></div></div><div class="copy-field"><input id="room-invite-url" class="input mono" aria-label="Player invitation URL" value="${escapeHtml(joinUrl)}" readonly /><button id="copy-join-room-2" class="btn" aria-label="Copy player link">Copy</button></div></section>
         <section class="card room-list"><div class="card-head"><div><h2>Room roster</h2><p class="subtle">Hidden players remain here so you can show them again.</p></div><span class="badge">${visiblePlayers.length} SHOWN / ${players.length} TOTAL</span></div><div class="player-list">${players.length ? players.map((player) => `<div class="player-row ${player.overlayVisible === false ? "player-row-hidden" : ""}"><div class="player-meta"><div class="player-name">${escapeHtml(player.name)}</div><div class="player-id">${player.source === "browser" ? "Guest browser" : player.source === "discord" ? "Discord call" : "Added by host"}</div></div><div class="row-actions">${playerVisibilityButton(player)}<button class="icon-btn edit" data-id="${escapeHtml(player.id)}" title="Edit player">✎</button></div></div>`).join("") : `<div class="empty">No players have joined yet.</div>`}</div></section>
       </section>
       <section class="view-panel ${activeView === "settings" ? "active" : ""}" data-panel="settings">
@@ -1119,12 +1142,12 @@ function renderDashboard() {
     </main>
   </div>`;
 
-  const copyJoin = () => navigator.clipboard.writeText(joinUrl).then(() => toast("Player link copied"));
+  const copyJoin = () => copyField(document.querySelector(activeView === "players" ? "#room-invite-url" : "#overlay-invite-url"), "Player link copied");
   document.querySelector("#copy-join").onclick = copyJoin;
   document.querySelector("#copy-join-2").onclick = copyJoin;
   document.querySelector("#copy-join-room").onclick = copyJoin;
   document.querySelector("#copy-join-room-2").onclick = copyJoin;
-  document.querySelector("#copy-overlay").onclick = () => navigator.clipboard.writeText(overlayUrl).then(() => toast("OBS link copied"));
+  document.querySelector("#copy-overlay").onclick = () => copyField(document.querySelector("#obs-source-url"), "OBS link copied");
   document.querySelector("#reset-overlay").onclick = async (event) => {
     if (!confirm("Create a new OBS link? The old one stops working, so you must paste the new link into OBS.")) return;
     const button = event.currentTarget;
@@ -1214,9 +1237,26 @@ function renderDashboard() {
     };
   });
   document.querySelectorAll(".mic").forEach((button) => {
-    const setSpeaking = async (speaking) => api(`/api/sessions/${session.id}/manual/${encodeURIComponent(button.dataset.id)}`, { method: "POST", body: JSON.stringify({ speaking }) });
+    const setSpeaking = (speaking) => api(`/api/sessions/${session.id}/manual/${encodeURIComponent(button.dataset.id)}`, { method: "POST", body: JSON.stringify({ speaking }) }).catch((error) => toast(error.message));
     button.onpointerdown = () => setSpeaking(true);
-    button.onpointerup = button.onpointerleave = () => setSpeaking(false);
+    button.onpointerup = button.onpointerleave = button.onpointercancel = () => setSpeaking(false);
+    let keyboardSpeaking = false;
+    button.onkeydown = (event) => {
+      if (event.key !== " " && event.key !== "Enter") return;
+      event.preventDefault();
+      if (keyboardSpeaking) return;
+      keyboardSpeaking = true;
+      setSpeaking(true);
+    };
+    const endKeyboardTest = () => {
+      if (!keyboardSpeaking) return;
+      keyboardSpeaking = false;
+      setSpeaking(false);
+    };
+    button.onkeyup = (event) => {
+      if (event.key === " " || event.key === "Enter") endKeyboardTest();
+    };
+    button.onblur = endKeyboardTest;
   });
   document.querySelector("#layout").onchange = async (event) => {
     event.target.disabled = true;
@@ -1226,6 +1266,7 @@ function renderDashboard() {
   document.querySelectorAll("[data-view]").forEach((button) => button.onclick = () => {
     activeView = button.dataset.view;
     renderDashboard();
+    document.querySelector(".nav-item.active").focus({ preventScroll: true });
   });
   document.querySelector("#settings-form").onsubmit = async (event) => {
     event.preventDefault();
@@ -1289,49 +1330,80 @@ function renderDashboard() {
 }
 
 function showPlayerModal(player = null) {
-  const modal = document.createElement("div");
-  modal.className = "modal";
+  const modal = document.createElement("dialog");
+  modal.className = "player-dialog";
+  modal.setAttribute("aria-labelledby", "player-dialog-title");
+  const opener = document.activeElement;
   modal.innerHTML = `<form class="modal-card" id="player-form">
-    <h2>${player ? "Edit player" : "Add player"}</h2>
-    <div class="field"><label>Stable player ID</label><input name="id" class="input mono" required value="${escapeHtml(player?.id || "")}" ${player ? "readonly" : ""} placeholder="player-name" /></div>
-    <div class="field"><label>Display name</label><input name="name" class="input" required value="${escapeHtml(player?.name || "")}" placeholder="Player name" /></div>
+    <h2 id="player-dialog-title">${player ? "Edit player" : "Add player"}</h2>
+    <div class="field"><label for="player-display-name">Display name</label><input id="player-display-name" name="name" class="input" required maxlength="60" autofocus value="${escapeHtml(player?.name || "")}" /></div>
+    <div class="two-col"><div class="field"><label for="player-idle-image">Avatar image</label><input id="player-idle-image" name="idle" class="input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" /></div><div class="field"><label for="player-talking-image">Speaking image</label><input id="player-talking-image" name="talking" class="input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" /></div></div>
     <label class="check-row"><input name="overlayVisible" type="checkbox" ${player?.overlayVisible !== false ? "checked" : ""} /><span>Show this player in the live preview and OBS</span></label>
+    <details class="appearance-options">
+    <summary>Name and speaking effects</summary>
+    <div class="field"><label for="player-stable-id">Stable player ID</label><input id="player-stable-id" name="id" class="input mono" value="${escapeHtml(player?.id || "")}" ${player ? "readonly" : ""} /><span class="hint">Leave blank to generate an ID automatically.</span></div>
     <div class="field"><label>Name font</label><select name="nameFont" class="input font-choice font-${normalizeNameFont(player?.nameFont)}">${nameFontOptions(normalizeNameFont(player?.nameFont))}</select></div>
     <div class="field"><label>Name position</label><select name="namePosition" class="input">${namePositionOptions(player?.nameVisible === false ? "hidden" : "current")}</select><span class="hint">Choose a preset or hide the name, then fine tune it by dragging the name in Arrange players.</span></div>
     <div class="two-col"><div class="field"><label>Name background</label><select name="nameBackground" class="input"><option value="solid" ${player?.nameBackground !== "none" ? "selected" : ""}>Background color</option><option value="none" ${player?.nameBackground === "none" ? "selected" : ""}>No background</option></select></div><div class="field"><label>Background color</label><input name="nameBackgroundColor" class="input" type="color" value="${escapeHtml(player?.nameBackgroundColor || "#090305")}" /></div></div>
-    <div class="two-col"><div class="field"><label>Idle image</label><input name="idle" class="input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" /></div><div class="field"><label>Talking image</label><input name="talking" class="input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" /></div></div>
     ${player?.source === "discord" ? `<label class="check-row"><input name="useDiscordAvatar" type="checkbox" ${player.useDiscordAvatar !== false ? "checked" : ""} /><span>Use this person's Discord profile picture when no custom image is set</span></label>` : ""}
     <div class="field"><label>Speaking accent</label><input name="accent" class="input" type="color" value="${escapeHtml(player?.accent || "#d0193c")}" /><span class="hint">Used for the name outline, webcam border, and glow while speaking.</span></div>
     <div class="animation-controls"><label class="check-row"><input id="animate-speaking" name="animateSpeaking" type="checkbox" ${player?.speakingAnimation && player.speakingAnimation !== "none" ? "checked" : ""} /><span>Animate while speaking</span></label><div class="field"><label for="speaking-animation">Animation style</label><select id="speaking-animation" name="speakingAnimation" class="input">${speakingAnimationOptions(player?.speakingAnimation)}</select></div></div>
-    <div class="actions"><button class="btn primary" type="submit">Save player</button><button class="btn ghost" type="button" id="cancel-modal">Cancel</button>${player ? `<button class="btn ghost danger" type="button" id="delete-player">Remove</button>` : ""}</div>
+    </details>
+    <p id="player-error" class="form-error" role="alert"></p>
+    <div class="actions"><button class="btn primary" type="submit">Save player</button><button class="btn ghost" type="button" id="cancel-modal">Cancel</button>${player ? `<button class="btn ghost danger" type="button" id="delete-player">Remove player</button>` : ""}</div>
   </form>`;
   document.body.append(modal);
-  document.querySelector("#cancel-modal").onclick = () => modal.remove();
+  modal.showModal();
+  modal.addEventListener("close", () => { modal.remove(); opener?.focus(); }, { once: true });
+  modal.querySelector("#cancel-modal").onclick = () => modal.close();
+  const errorMessage = modal.querySelector("#player-error");
+  const actionButtons = modal.querySelectorAll(".actions button");
+  const setBusy = (busy) => actionButtons.forEach((button) => { button.disabled = busy; });
+  modal.addEventListener("cancel", (event) => {
+    if (actionButtons[0].disabled) event.preventDefault();
+  });
   const animationToggle = document.querySelector("#animate-speaking");
   const animationSelect = document.querySelector("#speaking-animation");
   const syncAnimationControl = () => { animationSelect.disabled = !animationToggle.checked; };
   animationToggle.onchange = syncAnimationControl;
   syncAnimationControl();
-  modal.addEventListener("click", (event) => { if (event.target === modal) modal.remove(); });
+  const generatedId = `player-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
   document.querySelector("#player-form").onsubmit = async (event) => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const id = form.get("id");
+    const id = String(form.get("id")).trim() || generatedId;
     const positionPreset = namePositionPresets[form.get("namePosition")];
-    await api(`/api/sessions/${session.id}/players/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ name: form.get("name"), overlayVisible: Boolean(form.get("overlayVisible")), nameFont: form.get("nameFont"), nameBackground: form.get("nameBackground"), nameBackgroundColor: form.get("nameBackgroundColor"), nameVisible: form.get("namePosition") !== "hidden", ...(positionPreset ? { nameOffsetX: positionPreset.x, nameOffsetY: positionPreset.y } : {}), accent: form.get("accent"), pinned: true, speakingAnimation: form.get("animateSpeaking") ? form.get("speakingAnimation") : "none", ...(player?.source === "discord" ? { useDiscordAvatar: Boolean(form.get("useDiscordAvatar")) } : {}) }) });
-    if (form.get("idle")?.size || form.get("talking")?.size) {
-      const images = new FormData();
-      if (form.get("idle")?.size) images.append("idle", form.get("idle"));
-      if (form.get("talking")?.size) images.append("talking", form.get("talking"));
-      await api(`/api/sessions/${session.id}/players/${encodeURIComponent(id)}/images`, { method: "POST", body: images });
+    errorMessage.textContent = "";
+    setBusy(true);
+    try {
+      await api(`/api/sessions/${session.id}/players/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ name: form.get("name"), overlayVisible: Boolean(form.get("overlayVisible")), nameFont: form.get("nameFont"), nameBackground: form.get("nameBackground"), nameBackgroundColor: form.get("nameBackgroundColor"), nameVisible: form.get("namePosition") !== "hidden", ...(positionPreset ? { nameOffsetX: positionPreset.x, nameOffsetY: positionPreset.y } : {}), accent: form.get("accent"), pinned: true, speakingAnimation: form.get("animateSpeaking") ? form.get("speakingAnimation") : "none", ...(player?.source === "discord" ? { useDiscordAvatar: Boolean(form.get("useDiscordAvatar")) } : {}) }) });
+      if (form.get("idle")?.size || form.get("talking")?.size) {
+        const images = new FormData();
+        if (form.get("idle")?.size) images.append("idle", form.get("idle"));
+        if (form.get("talking")?.size) images.append("talking", form.get("talking"));
+        await api(`/api/sessions/${session.id}/players/${encodeURIComponent(id)}/images`, { method: "POST", body: images });
+      }
+    } catch (error) {
+      errorMessage.textContent = error.message;
+      setBusy(false);
+      return;
     }
-    modal.remove();
-    await loadDashboard();
+    modal.close();
+    await loadDashboard().catch((error) => toast(error.message));
   };
   if (player) document.querySelector("#delete-player").onclick = async () => {
-    await api(`/api/sessions/${session.id}/players/${encodeURIComponent(player.id)}`, { method: "DELETE" });
-    modal.remove();
-    await loadDashboard();
+    if (!confirm(`Remove ${player.name} from this room?`)) return;
+    errorMessage.textContent = "";
+    setBusy(true);
+    try {
+      await api(`/api/sessions/${session.id}/players/${encodeURIComponent(player.id)}`, { method: "DELETE" });
+    } catch (error) {
+      errorMessage.textContent = error.message;
+      setBusy(false);
+      return;
+    }
+    modal.close();
+    await loadDashboard().catch((error) => toast(error.message));
   };
 }
 
@@ -1416,36 +1488,40 @@ async function runJoin() {
 
   const renderForm = () => {
     app.innerHTML = `<main class="join-page">
-      ${studioShelfMarkup("join-studio-shelf")}
       <section class="join-card">
         ${brandMarkup()}
-        <div class="eyebrow">Player setup</div>
         <h1>Join the overlay</h1>
-        <p class="join-copy">Choose PNG images or a webcam. Microphone audio stays on this device. Webcam mode sends camera frames only to this PNGCalls server.</p>
+        <p class="join-copy">Use an image or your camera to appear on stream. Your microphone audio stays on this device.</p>
         <form id="join-form" class="stack">
-          <div class="field"><label>Display name</label><input class="input" name="name" required maxlength="60" placeholder="Your name" value="${escapeHtml(draft.name || "")}" /></div>
-          <div class="field"><label for="name-font">Name font</label><select id="name-font" class="input font-choice font-${normalizeNameFont(draft.nameFont)}" name="nameFont">${nameFontOptions(normalizeNameFont(draft.nameFont))}</select><span id="font-preview" class="font-preview font-${normalizeNameFont(draft.nameFont)}">Your name will look like this</span></div>
-          <div class="field"><label for="join-name-position">Name position</label><select id="join-name-position" class="input" name="namePosition">${namePositionOptions(draft.namePosition || "below", false)}</select><span class="hint">The host can fine tune the exact position later.</span></div>
-          <div class="field"><label>Appearance</label><select id="media-mode" class="input" name="mediaMode"><option value="png" ${draft.mediaMode !== "webcam" ? "selected" : ""}>PNG images</option><option value="webcam" ${draft.mediaMode === "webcam" ? "selected" : ""}>Webcam</option></select></div>
-          <div id="png-fields" class="two-col"><div class="field"><label>Idle image</label><input class="input" name="idle" type="file" required accept="image/png,image/jpeg,image/webp,image/gif" /></div><div class="field"><label>Talking image</label><input class="input" name="talking" type="file" required accept="image/png,image/jpeg,image/webp,image/gif" /></div></div>
-          <section id="microphone-fields" class="camera-picker">
+          <div class="field"><label for="join-display-name">Display name</label><input id="join-display-name" class="input" name="name" required maxlength="60" value="${escapeHtml(draft.name || "")}" /></div>
+          <div class="field"><label for="media-mode">Appear on stream as</label><select id="media-mode" class="input" name="mediaMode"><option value="png" ${draft.mediaMode !== "webcam" ? "selected" : ""}>Image avatar</option><option value="webcam" ${draft.mediaMode === "webcam" ? "selected" : ""}>Webcam</option></select></div>
+          <div id="png-fields" class="two-col"><div class="field"><label for="join-idle-image">Avatar image</label><input id="join-idle-image" class="input" name="idle" type="file" required accept="image/png,image/jpeg,image/webp,image/gif" /></div><div class="field"><label for="join-talking-image">Speaking image <span class="hint">(optional)</span></label><input id="join-talking-image" class="input" name="talking" type="file" accept="image/png,image/jpeg,image/webp,image/gif" /></div></div>
+          <details id="microphone-fields" class="appearance-options microphone-options">
+            <summary>Microphone <span class="hint">optional settings</span></summary>
             <div class="field"><label for="microphone-device">Microphone source</label><div class="camera-actions"><select id="microphone-device" class="input" name="microphoneDeviceId"><option value="${escapeHtml(draft.microphoneDeviceId || "")}">${draft.microphoneDeviceId ? "Saved microphone" : "System default microphone"}</option></select><button id="find-microphones" class="btn ghost" type="button">Find microphones</button></div></div>
-            <p id="microphone-status" class="hint">Use system default, or find and select a specific microphone.</p>
-          </section>
+            <p id="microphone-status" class="hint" role="status">Use the default microphone or choose another.</p>
+          </details>
           <section id="camera-fields" class="camera-picker" hidden>
             <div class="field"><label for="camera-device">Camera source</label><div class="camera-actions"><select id="camera-device" class="input" name="cameraDeviceId" disabled><option value="">Find cameras first</option></select><button id="find-cameras" class="btn ghost" type="button">Find cameras</button></div></div>
             <div class="field"><label for="camera-fps">Frame rate</label><select id="camera-fps" class="input" name="cameraFps"><option value="30" ${draft.cameraFps === 60 ? "" : "selected"}>30 FPS</option><option value="60" ${draft.cameraFps === 60 ? "selected" : ""}>60 FPS</option></select></div>
             <video id="camera-test-preview" autoplay muted playsinline hidden></video>
             <canvas id="crop-test-preview" class="camera-preview" width="640" height="360" hidden></canvas>
             ${cropControlsMarkup(true)}
-            <p id="camera-status" class="hint">Start OBS Virtual Camera, then press Find cameras. If the default camera is busy, you can still choose another detected source.</p>
+            <p id="camera-status" class="hint" role="status">Use Find cameras to select and preview a source, including OBS Virtual Camera if it is running.</p>
           </section>
-          <p id="webcam-note" class="hint" hidden>Choose 30 FPS for normal use or 60 FPS for smoother motion. PNGCalls streams the latest frame and does not make a video recording.</p>
-          <div class="field"><label>Speaking accent</label><input class="input" name="accent" type="color" value="${escapeHtml(draft.accent || "#d0193c")}" /><span class="hint">Used for the name outline, webcam border, and glow while speaking.</span></div>
-          <div class="animation-controls"><label class="check-row"><input id="animate-speaking" name="animateSpeaking" type="checkbox" ${draft.speakingAnimation && draft.speakingAnimation !== "none" ? "checked" : ""} /><span>Animate while speaking</span></label><div class="field"><label for="speaking-animation">Animation style</label><select id="speaking-animation" name="speakingAnimation" class="input">${speakingAnimationOptions(draft.speakingAnimation)}</select></div></div>
+          <p id="webcam-note" class="hint" hidden>Camera frames go to this PNGCalls server while you are connected.</p>
+          <details class="appearance-options">
+            <summary>Name and speaking effects</summary>
+            <div class="field"><label for="name-font">Name font</label><select id="name-font" class="input font-choice font-${normalizeNameFont(draft.nameFont)}" name="nameFont">${nameFontOptions(normalizeNameFont(draft.nameFont))}</select><span id="font-preview" class="font-preview font-${normalizeNameFont(draft.nameFont)}">Your name will look like this</span></div>
+            <div class="field"><label for="join-name-position">Name position</label><select id="join-name-position" class="input" name="namePosition">${namePositionOptions(draft.namePosition || "below", false)}</select></div>
+            <div class="field"><label for="join-accent">Speaking accent</label><input id="join-accent" class="input" name="accent" type="color" value="${escapeHtml(draft.accent || "#d0193c")}" /></div>
+            <div class="animation-controls"><label class="check-row"><input id="animate-speaking" name="animateSpeaking" type="checkbox" ${draft.speakingAnimation && draft.speakingAnimation !== "none" ? "checked" : ""} /><span>Animate while speaking</span></label><div class="field"><label for="speaking-animation">Animation style</label><select id="speaking-animation" name="speakingAnimation" class="input">${speakingAnimationOptions(draft.speakingAnimation)}</select></div></div>
+          </details>
           <button class="btn primary" type="submit">Join and enable microphone</button>
+          <p id="join-error" class="form-error" role="alert"></p>
         </form>
       </section>
+      ${studioShelfMarkup("join-studio-shelf")}
     </main>`;
     const modeSelect = document.querySelector("#media-mode");
     const nameInput = document.querySelector("input[name='name']");
@@ -1464,7 +1540,7 @@ async function runJoin() {
       document.querySelector("#png-fields").hidden = webcam;
       document.querySelector("#camera-fields").hidden = !webcam;
       document.querySelector("#webcam-note").hidden = !webcam;
-      document.querySelectorAll("#png-fields input").forEach((input) => { input.required = !webcam; });
+      document.querySelector("#join-idle-image").required = !webcam;
       if (!webcam) stopCameraPreview();
     };
     modeSelect.onchange = syncMode;
@@ -1573,6 +1649,8 @@ async function runJoin() {
     joinForm.onsubmit = async (event) => {
       event.preventDefault();
       const submit = event.submitter;
+      const errorMessage = document.querySelector("#join-error");
+      errorMessage.textContent = "";
       submit.disabled = true;
       submit.textContent = "Joining...";
       try {
@@ -1608,7 +1686,7 @@ async function runJoin() {
         if (mediaMode === "png") {
           const images = new FormData();
           images.append("idle", form.get("idle"));
-          images.append("talking", form.get("talking"));
+          if (form.get("talking")?.size) images.append("talking", form.get("talking"));
           const imagePlayer = await api(`/api/join/${id}/${joinToken}/${identity.playerId}/images`, { method: "POST", body: images });
           identity.idleImage = imagePlayer.idleImage || "";
           identity.talkingImage = imagePlayer.talkingImage || identity.idleImage;
@@ -1620,7 +1698,7 @@ async function runJoin() {
         stopCameraPreview();
         submit.disabled = false;
         submit.textContent = "Join and enable microphone";
-        toast(error.message);
+        errorMessage.textContent = error.message;
       }
     };
   };
@@ -1673,6 +1751,12 @@ async function startMic(id, joinToken, identity, storageKey) {
     <div class="eyebrow">Connected as ${escapeHtml(identity.name)}</div>
     <h1>Keep this tab open</h1>
     <p class="join-copy">${useWebcam ? "Your camera frames go to this PNGCalls server while this tab stays open. You can minimize this window." : "You can minimize this window. Only your speaking status is sent to the overlay."}</p>
+    <div class="guest-device-status">
+      <div class="mic-state"><span id="mic-dot" class="dot"></span><strong id="mic-label">${useWebcam ? "Waiting for camera and microphone access" : "Waiting for microphone access"}</strong></div>
+      <div class="meter"><span id="meter-bar"></span></div>
+      <p id="media-help" class="hint" role="status" hidden>Allow access in your browser’s site permissions, then try again.</p>
+      <button id="retry-media" class="btn" type="button" hidden>Retry device access</button>
+    </div>
     <section class="guest-preview-panel"><div class="guest-preview-heading"><strong>Your overlay preview</strong><span>Speak to test it</span></div><div id="guest-live-preview" class="preview guest-relative-layout ${identity.customLayout ? "custom-layout" : ""}">${avatarMarkup(previewPlayer)}</div></section>
     <section class="crop-controls guest-name-controls">
       <div class="crop-heading"><strong>Your look</strong><span id="guest-look-save-state" class="hint">Changes save to the overlay</span></div>
@@ -1688,8 +1772,6 @@ async function startMic(id, joinToken, identity, storageKey) {
       <label for="guest-name-y"><span>Vertical position</span><output id="guest-name-y-value">${Math.round(identity.nameOffsetY ?? 8)}</output></label><input id="guest-name-y" type="range" min="-100" max="100" step="1" value="${clamp(identity.nameOffsetY ?? 8, -100, 100)}" />
     </section>
     ${useWebcam ? `<video id="camera-preview" autoplay muted playsinline hidden></video><div class="field"><label for="live-camera-fps">Frame rate</label><select id="live-camera-fps" class="input"><option value="30" ${identity.cameraFps === 60 ? "" : "selected"}>30 FPS</option><option value="60" ${identity.cameraFps === 60 ? "selected" : ""}>60 FPS</option></select></div>${cropControlsMarkup()}` : ""}
-    <div class="meter"><span id="meter-bar"></span></div>
-    <div class="mic-state"><span class="dot live"></span><strong id="mic-label">Listening for your voice</strong></div>
     <button id="leave-room" class="btn ghost">Leave overlay</button>
   </section></main>`;
 
@@ -1871,9 +1953,14 @@ async function startMic(id, joinToken, identity, storageKey) {
   }
   if (!stream) {
     document.querySelector("#mic-label").textContent = useWebcam ? "Camera and microphone access are required" : "Microphone access is required";
-    document.querySelector(".dot").classList.remove("live");
+    document.querySelector("#media-help").hidden = false;
+    const retry = document.querySelector("#retry-media");
+    retry.hidden = false;
+    retry.onclick = () => location.reload();
     return;
   }
+  document.querySelector("#mic-dot").classList.add("live");
+  document.querySelector("#mic-label").textContent = "Listening for your voice";
 
   if (useWebcam) {
     const video = document.querySelector("#camera-preview");
@@ -2046,7 +2133,12 @@ async function runOverlay() {
   }
 }
 
+function showLoadError() {
+  app.innerHTML = `<main class="join-page"><section class="join-card">${brandMarkup()}<h1>Couldn't open PNGCalls</h1><p class="join-copy">Check your connection to the server and try again.</p><button id="reload-app" class="btn primary" type="button">Try again</button></section></main>`;
+  document.querySelector("#reload-app").onclick = () => location.reload();
+}
+
 if (isOverlay) runOverlay();
-else if (isJoin) runJoin();
-else initializeHost();
+else if (isJoin) runJoin().catch(showLoadError);
+else initializeHost().catch(showLoadError);
 if (!isOverlay) setTimeout(mountTutorialHelper, 700);

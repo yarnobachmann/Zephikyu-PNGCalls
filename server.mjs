@@ -13,6 +13,7 @@ const port = Number(process.env.PORT || 4173);
 const host = process.env.HOST || "0.0.0.0";
 const dataDir = path.resolve(process.env.DATA_DIR || "./data");
 const uploadDir = path.resolve(process.env.UPLOAD_DIR || "./uploads");
+const publicDir = path.resolve("public");
 const stateFile = path.join(dataDir, "state.json");
 const credentialKeyFile = path.join(dataDir, ".credentials-key");
 const maxUploadBytes = Number(process.env.MAX_UPLOAD_MB || 8) * 1024 * 1024;
@@ -383,7 +384,7 @@ app.get("/", (req, res, next) => {
     "Cross-Origin-Resource-Policy": "cross-origin",
     "X-Content-Type-Options": "nosniff",
   });
-  res.sendFile(path.resolve("public/activity.html"));
+  res.sendFile("activity.html", { root: publicDir });
 });
 app.use(helmet({ contentSecurityPolicy: { directives: {
   defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'", "'unsafe-inline'"], imgSrc: ["'self'", "data:", "blob:", "https://cdn.discordapp.com"],
@@ -955,14 +956,14 @@ app.get("/api/events/:sessionId/:overlayToken", async (req, res) => {
 
 app.get("/terms", (_req, res) => {
   res.set("Cache-Control", "no-store");
-  res.sendFile(path.resolve("public/terms.html"));
+  res.sendFile("terms.html", { root: publicDir });
 });
 app.get("/privacy", (_req, res) => {
   res.set("Cache-Control", "no-store");
-  res.sendFile(path.resolve("public/privacy.html"));
+  res.sendFile("privacy.html", { root: publicDir });
 });
 
-app.use(express.static("public", {
+app.use(express.static(publicDir, {
   dotfiles: "deny",
   maxAge: "1h",
   setHeaders: (res, filePath) => {
@@ -972,12 +973,12 @@ app.use(express.static("public", {
 app.get("/join/:sessionId/:joinToken", async (req, res) => {
   const room = await prisma.room.findUnique({ where: { id: cleanId(req.params.sessionId, "") }, select: { joinToken: true } });
   res.set("Cache-Control", "no-store");
-  if (!room || !validRoomToken(req.params.joinToken, room.joinToken)) return res.status(410).sendFile(path.resolve("public/invalid-invite.html"));
-  res.sendFile(path.resolve("public/index.html"));
+  if (!room || !validRoomToken(req.params.joinToken, room.joinToken)) return res.status(410).sendFile("invalid-invite.html", { root: publicDir });
+  res.sendFile("index.html", { root: publicDir });
 });
 app.get(["/overlay/:sessionId/:overlayToken", "/setup", "/"], (_req, res) => {
   res.set("Cache-Control", "no-store");
-  res.sendFile(path.resolve("public/index.html"));
+  res.sendFile("index.html", { root: publicDir });
 });
 app.use((error, req, res, _next) => {
   console.error(error);
